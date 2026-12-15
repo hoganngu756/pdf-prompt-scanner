@@ -39,20 +39,6 @@ import java.util.function.Consumer;
  */
 final class PageImageFinder {
 
-    /**
-     * Ceiling on content-stream operators processed per page. A form can draw
-     * another form many times over, so the operator count is not bounded by the
-     * file size; this keeps a nesting bomb from costing unbounded CPU.
-     */
-    static final int MAX_OPERATORS_PER_PAGE = 2_000_000;
-
-    /** Thrown when a page's operator budget is spent. */
-    static final class BudgetExceeded extends IOException {
-        BudgetExceeded() {
-            super("operator budget exceeded");
-        }
-    }
-
     private PageImageFinder() {}
 
     /**
@@ -61,13 +47,23 @@ final class PageImageFinder {
      * repeated on every page counts once. Inline images have no identity and are
      * reported each time they occur.
      *
-     * @throws BudgetExceeded if the page's content stream exceeds the operator
-     *                        ceiling; images found before that point have
-     *                        already been handed over
+     * @return false if the content stream was cut short by the budget, so images
+     *         it draws inline may have been missed. Listed images are still
+     *         reported, as finding them does not run the stream.
      */
-    static void forEachImage(PDPage page, Set<COSBase> seen, Consumer<PDImage> sink) throws IOException {
-        new DrawnImages(page, seen, sink).processPage(page);
+    static boolean forEachImage(PDPage page, Set<COSBase> seen, OperatorBudget budget,
+                                Consumer<PDImage> sink) throws IOException {
+        boolean complete = !budget.isOutOfTime();
+        if (complete) {
+            budget.startPage();
+            try {
+                new DrawnImages(page, seen, budget, sink).processPage(page);
+            } catch (OperatorBudget.Exceeded e) {
+                complete = false;
+            }
+        }
         listedImages(page.getResources(), seen, sink);
+        return complete;
     }
 
     /** Images reachable through the resource tree, descending into forms. */
@@ -111,20 +107,19 @@ final class PageImageFinder {
      */
     private static final class DrawnImages extends PDFGraphicsStreamEngine {
         private final Set<COSBase> seen;
+        private final OperatorBudget budget;
         private final Consumer<PDImage> sink;
-        private int operators;
 
-        DrawnImages(PDPage page, Set<COSBase> seen, Consumer<PDImage> sink) {
+        DrawnImages(PDPage page, Set<COSBase> seen, OperatorBudget budget, Consumer<PDImage> sink) {
             super(page);
             this.seen = seen;
+            this.budget = budget;
             this.sink = sink;
         }
 
         @Override
         protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
-            if (++operators > MAX_OPERATORS_PER_PAGE) {
-                throw new BudgetExceeded();
-            }
+            budget.charge();
             super.processOperator(operator, operands);
         }
 

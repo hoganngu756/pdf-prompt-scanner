@@ -17,6 +17,7 @@ import jakarta.annotation.PostConstruct;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -38,6 +39,8 @@ public class PdfScannerService {
 
     private static final int MAX_OCR_PAGES = 5;
     private static final int MAX_OCR_IMAGES = 10;
+    /** Time allowed for finding images across the document, not counting OCR itself. */
+    private static final Duration IMAGE_SEARCH_TIME_LIMIT = Duration.ofSeconds(10);
 
     /**
      * Ceiling on the page text handed to the analysis layers.
@@ -127,6 +130,11 @@ public class PdfScannerService {
             stripper.setSortByPosition(true);
             String extractedText = bounded(stripper.getText(document), MAX_PAGE_TEXT_CHARS,
                     "Page text", limitations);
+            if (stripper.getIncompletePages() > 0) {
+                limitations.add(String.format(
+                        "Text on %,d %s was not fully extracted because the content is too complex to process.",
+                        stripper.getIncompletePages(), stripper.getIncompletePages() == 1 ? "page" : "pages"));
+            }
             List<Finding> visualFindings = stripper.getVisualObfuscationFindings();
             Map<Integer, List<PDRectangle>> highlightsPerPage = stripper.getHighlightsPerPage();
 
@@ -225,11 +233,16 @@ public class PdfScannerService {
         // Shared across pages, so an image repeated on every page is read once
         Set<COSBase> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         int incompletePages = 0;
+        OperatorBudget budget = new OperatorBudget(IMAGE_SEARCH_TIME_LIMIT);
 
         for (int i = 0; i < document.getNumberOfPages(); i++) {
             boolean eligiblePage = i < MAX_OCR_PAGES;
             try {
-                PageImageFinder.forEachImage(document.getPage(i), seen, image -> pass.offer(image, eligiblePage));
+                if (!PageImageFinder.forEachImage(document.getPage(i), seen, budget,
+                        image -> budget.excluding(() -> pass.offer(image, eligiblePage)))) {
+                    log.warn("Image search on page {} exceeded the content stream budget.", i + 1);
+                    incompletePages++;
+                }
             } catch (Exception e) {
                 // Images found before the failure were still offered; the rest of
                 // the page is unknown, which the report has to say.

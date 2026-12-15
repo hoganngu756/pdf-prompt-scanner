@@ -24,13 +24,13 @@ import org.apache.pdfbox.pdmodel.interactive.form.PDField;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline;
 import org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem;
 import com.promptscanner.backend.dto.Finding;
+import com.promptscanner.backend.util.BoundedStreams;
 import com.promptscanner.backend.util.TextNormalizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -179,12 +179,9 @@ public class PdfStructureScanner {
             if (metadata == null) {
                 return;
             }
-            byte[] bytes;
-            try (InputStream in = metadata.createInputStream()) {
-                // Read one byte past the cap so an oversized packet is detectable.
-                // The stream is decoded lazily, so this also bounds a decompression bomb.
-                bytes = in.readNBytes(MAX_XMP_BYTES + 1);
-            }
+            // One byte past the cap, so an oversized packet is detectable. The
+            // decode itself is bounded: a few KB of deflate can claim gigabytes.
+            byte[] bytes = BoundedStreams.readDecoded(metadata.getCOSObject(), MAX_XMP_BYTES + 1);
             if (bytes.length > MAX_XMP_BYTES) {
                 limitations.add(String.format(
                         "XMP metadata was truncated: only the first %,d bytes were analysed.", MAX_XMP_BYTES));
@@ -497,9 +494,7 @@ public class PdfStructureScanner {
             return string.getString();
         }
         if (value instanceof COSStream stream) {
-            try (InputStream in = stream.createInputStream()) {
-                return new String(in.readNBytes(MAX_FIELD_CHARS * 4), StandardCharsets.UTF_8);
-            }
+            return new String(BoundedStreams.readDecoded(stream, MAX_FIELD_CHARS * 4), StandardCharsets.UTF_8);
         }
         return null;
     }
@@ -705,12 +700,9 @@ public class PdfStructureScanner {
             return;
         }
 
-        byte[] bytes;
-        try (InputStream in = file.createInputStream()) {
-            // One byte past the cap so an oversized file is detectable. The stream
-            // is decoded lazily, which also bounds a decompression bomb.
-            bytes = in.readNBytes(MAX_ATTACHMENT_BYTES + 1);
-        }
+        // One byte past the cap so an oversized file is detectable. The decode
+        // itself is bounded, so a decompression bomb cannot exhaust memory.
+        byte[] bytes = BoundedStreams.readDecoded(file.getCOSObject(), MAX_ATTACHMENT_BYTES + 1);
         String shownName = truncateName(name);
         String text = attachmentText(bytes);
         if (text == null) {

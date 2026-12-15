@@ -1,5 +1,7 @@
 package com.promptscanner.backend.service;
 
+import org.apache.pdfbox.contentstream.operator.Operator;
+import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import com.promptscanner.backend.dto.Finding;
@@ -16,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.*;
 import java.util.function.Predicate;
 
@@ -69,13 +72,60 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private int trackedGlyphs = 0;
     private boolean glyphCapReported = false;
 
+    /** Time allowed for extracting the whole document. */
+    private static final Duration TIME_LIMIT = Duration.ofSeconds(15);
+
+    private final OperatorBudget budget;
+    private int incompletePages = 0;
+
     public HighlightingTextStripper(Set<String> highlightWords) throws IOException {
+        this(highlightWords, new OperatorBudget(TIME_LIMIT));
+    }
+
+    HighlightingTextStripper(Set<String> highlightWords, OperatorBudget budget) throws IOException {
         this.highlightWords = highlightWords;
+        this.budget = budget;
         addOperator(new SetNonStrokingColor(this));
         addOperator(new SetNonStrokingColorSpace(this));
         addOperator(new SetNonStrokingDeviceCMYKColor(this));
         addOperator(new SetNonStrokingDeviceGrayColor(this));
         addOperator(new SetNonStrokingDeviceRGBColor(this));
+    }
+
+    /**
+     * Stops a page that asks for more work than the budget allows, keeping the
+     * text read up to that point. Once time has run out, remaining pages are not
+     * started at all.
+     */
+    @Override
+    public void processPage(PDPage page) throws IOException {
+        if (budget.isOutOfTime()) {
+            incompletePages++;
+            return;
+        }
+        budget.startPage();
+        try {
+            super.processPage(page);
+        } catch (OperatorBudget.Exceeded e) {
+            log.warn("Page {} exceeded the content stream budget; its text is only partly extracted.",
+                    getCurrentPageNo());
+            incompletePages++;
+            // The parent writes the page out after processing it, which the
+            // exception skipped.
+            writePage();
+            endPage(page);
+        }
+    }
+
+    @Override
+    protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
+        budget.charge();
+        super.processOperator(operator, operands);
+    }
+
+    /** Pages whose text was not extracted in full because the budget ran out. */
+    int getIncompletePages() {
+        return incompletePages;
     }
 
     @Override

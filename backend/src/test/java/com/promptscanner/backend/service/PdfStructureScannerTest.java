@@ -1,6 +1,7 @@
 package com.promptscanner.backend.service;
 
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDMetadata;
@@ -475,6 +476,28 @@ class PdfStructureScannerTest {
         }
     }
 
+    @Test
+    void scan_SurvivesAnXmpDecompressionBomb() throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            doc.addPage(new PDPage());
+            PDMetadata metadata = new PDMetadata(doc);
+            COSStream bomb = com.promptscanner.backend.util.BoundedStreamsTest.deflatedRun(300, (byte) ' ');
+            doc.getDocumentCatalog().getCOSObject().setItem(COSName.METADATA, bomb);
+
+            long before = allocatedBytes();
+            PdfStructureScanner.StructureData data = scanner.scan(doc);
+
+            assertTrue(allocatedBytes() - before < 64L << 20, "XMP was decoded in full");
+            assertTrue(data.limitations().stream().anyMatch(l -> l.contains("XMP metadata was truncated")),
+                    data.limitations().toString());
+        }
+    }
+
+    private static long allocatedBytes() {
+        return ((com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean())
+                .getThreadAllocatedBytes(Thread.currentThread().threadId());
+    }
+
     // ----- annotations -----
 
     private static PDDocument documentWithAnnotations(List<PDAnnotation> annotations) {
@@ -628,6 +651,29 @@ class PdfStructureScannerTest {
         names.setEmbeddedFiles(tree);
         doc.getDocumentCatalog().setNames(names);
         return doc;
+    }
+
+    @Test
+    void scan_SurvivesAnAttachmentDecompressionBomb() throws IOException {
+        try (PDDocument doc = documentWithAttachments(Map.of("small.txt", "ok".getBytes(StandardCharsets.UTF_8)))) {
+            COSStream bomb = com.promptscanner.backend.util.BoundedStreamsTest.deflatedRun(300, (byte) 'a');
+            PDEmbeddedFile file = new PDEmbeddedFile(bomb);
+            PDComplexFileSpecification spec = new PDComplexFileSpecification();
+            spec.setFile("bomb.txt");
+            spec.setFileUnicode("bomb.txt");
+            spec.setEmbeddedFile(file);
+            spec.setEmbeddedFileUnicode(file);
+            PDEmbeddedFilesNameTreeNode tree = new PDEmbeddedFilesNameTreeNode();
+            tree.setNames(Map.of("bomb.txt", spec));
+            doc.getDocumentCatalog().getNames().setEmbeddedFiles(tree);
+
+            long before = allocatedBytes();
+            PdfStructureScanner.StructureData data = scanner.scan(doc);
+
+            assertTrue(allocatedBytes() - before < 64L << 20, "attachment was decoded in full");
+            assertTrue(data.limitations().stream().anyMatch(l -> l.contains("bomb.txt") && l.contains("truncated")),
+                    data.limitations().toString());
+        }
     }
 
     @Test

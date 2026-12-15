@@ -1,5 +1,7 @@
 package com.promptscanner.backend.service;
 
+import org.apache.pdfbox.contentstream.operator.Operator;
+import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -19,6 +21,7 @@ import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -51,6 +54,9 @@ public class PdfPreviewRenderer {
 
     /** Cap on how many pages are rendered per scan, whatever the document size. */
     private static final int MAX_RENDERED_PAGES = 5;
+
+    /** Time allowed for rendering all of one document's previews. */
+    private static final Duration TIME_LIMIT = Duration.ofSeconds(10);
 
     /** Rendered previews plus the 1-based source page numbers they correspond to. */
     public record Previews(List<String> imagesBase64, List<Integer> pageNumbers) {}
@@ -90,6 +96,11 @@ public class PdfPreviewRenderer {
      */
     public Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage)
             throws IOException {
+        return render(document, highlightsPerPage, new OperatorBudget(TIME_LIMIT));
+    }
+
+    Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
+                    OperatorBudget budget) throws IOException {
 
         List<Integer> pagesToRender = new ArrayList<>(highlightsPerPage.keySet());
         if (pagesToRender.isEmpty() && document.getNumberOfPages() > 0) {
@@ -103,11 +114,15 @@ public class PdfPreviewRenderer {
 
         List<String> images = new ArrayList<>();
         List<Integer> pageNumbers = new ArrayList<>();
-        PDFRenderer pdfRenderer = new BoundedRenderer(document);
+        PDFRenderer pdfRenderer = new BoundedRenderer(document, budget);
 
         for (int pageIndex : pagesToRender) {
             if (pageIndex < 0 || pageIndex >= document.getNumberOfPages()) {
                 continue;
+            }
+            if (budget.isOutOfTime()) {
+                log.warn("Preview time limit reached; remaining pages are not rendered.");
+                break;
             }
             PDPage page = document.getPage(pageIndex);
             drawHighlights(document, page, highlightsPerPage.getOrDefault(pageIndex, List.of()));
@@ -123,7 +138,14 @@ public class PdfPreviewRenderer {
                         pageIndex + 1, page.getMediaBox().getWidth(), page.getMediaBox().getHeight(), dpi);
             }
 
-            BufferedImage bim = pdfRenderer.renderImageWithDPI(pageIndex, dpi);
+            budget.startPage();
+            BufferedImage bim;
+            try {
+                bim = pdfRenderer.renderImageWithDPI(pageIndex, dpi);
+            } catch (OperatorBudget.Exceeded e) {
+                log.warn("Page {} exceeded the content stream budget; skipping its preview.", pageIndex + 1);
+                continue;
+            }
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(bim, "png", baos);
             images.add("data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray()));
@@ -134,7 +156,8 @@ public class PdfPreviewRenderer {
     }
 
     /**
-     * A renderer that leaves oversized images undrawn.
+     * A renderer that leaves oversized images undrawn and abandons a page that
+     * exceeds the content stream budget.
      *
      * The page bitmap is bounded by {@link #MAX_PREVIEW_PIXELS}, but drawing an
      * image decodes it at its own declared size first, whatever area it ends up
@@ -142,13 +165,22 @@ public class PdfPreviewRenderer {
      * it cost the whole request an OutOfMemoryError.
      */
     private static final class BoundedRenderer extends PDFRenderer {
-        BoundedRenderer(PDDocument document) {
+        private final OperatorBudget budget;
+
+        BoundedRenderer(PDDocument document, OperatorBudget budget) {
             super(document);
+            this.budget = budget;
         }
 
         @Override
         protected PageDrawer createPageDrawer(PageDrawerParameters parameters) throws IOException {
             return new PageDrawer(parameters) {
+                @Override
+                protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
+                    budget.charge();
+                    super.processOperator(operator, operands);
+                }
+
                 @Override
                 public void drawImage(PDImage image) throws IOException {
                     if (ImageBudget.exceeds(image)) {
