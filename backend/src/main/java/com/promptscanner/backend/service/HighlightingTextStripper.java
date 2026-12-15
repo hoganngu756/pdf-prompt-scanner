@@ -4,6 +4,7 @@ import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType3Font;
 import com.promptscanner.backend.dto.Finding;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
@@ -236,7 +237,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
             float minSizeFound = Float.MAX_VALUE;
             for (List<TextPosition> run : tinyRuns) {
                 for (TextPosition tp : run) {
-                    minSizeFound = Math.min(minSizeFound, tp.getFontSizeInPt());
+                    minSizeFound = Math.min(minSizeFound, renderedSize(tp));
                 }
                 hiddenGlyphs.addAll(run);
             }
@@ -281,8 +282,29 @@ public class HighlightingTextStripper extends PDFTextStripper {
     }
 
     private static boolean isTiny(TextPosition tp) {
-        float size = tp.getFontSizeInPt();
-        return size > 0 && size < TINY_TEXT_PT;
+        return renderedSize(tp) < TINY_TEXT_PT;
+    }
+
+    /**
+     * The em height in points as drawn on the page.
+     *
+     * Not {@code getFontSizeInPt()}: that is rounded down to a whole number, so
+     * anything under 1pt came out as 0, and it ignores the page's transformation
+     * matrix, so shrinking text with {@code cm} hid its size while ordinary text
+     * written as 1pt and scaled up looked tiny.
+     */
+    private static float renderedSize(TextPosition tp) {
+        float size = tp.getYScale();
+        // A Type 3 font defines its own glyph units, so its nominal size says
+        // little on its own; the glyph box in those units gives the real height.
+        if (tp.getFont() instanceof PDType3Font type3) {
+            float emHeight = type3.getBoundingBox().getHeight()
+                    * Math.abs(type3.getFontMatrix().getScaleY());
+            if (emHeight > 0) {
+                size *= emHeight;
+            }
+        }
+        return size;
     }
 
     /**

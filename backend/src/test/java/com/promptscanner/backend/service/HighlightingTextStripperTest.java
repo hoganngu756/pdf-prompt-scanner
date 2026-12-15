@@ -71,6 +71,44 @@ class HighlightingTextStripperTest {
     }
 
     @Test
+    void flagsTextUnderOnePoint() throws IOException {
+        // Regression: the size was truncated to a whole number, 0, and skipped
+        for (float size : new float[] {0.9f, 0.1f, 0.01f, 0f}) {
+            try (PDDocument doc = documentWithText(PAYLOAD, RenderingMode.FILL, size)) {
+                List<Finding> findings = findingsFor(doc);
+
+                assertEquals(1, findings.size(), "size " + size);
+                assertTrue(findings.get(0).description().contains("tiny text"));
+            }
+        }
+    }
+
+    /** Text of {@code fontSize} under a {@code cm} transform scaling it by {@code scale}. */
+    private PDDocument documentWithScaledText(float fontSize, float scale) throws IOException {
+        PDDocument doc = new PDDocument();
+        PDPage page = new PDPage();
+        doc.addPage(page);
+        try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+            cs.transform(new org.apache.pdfbox.util.Matrix(scale, 0, 0, scale, 50, 700));
+            cs.beginText();
+            cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), fontSize);
+            cs.showText(PAYLOAD);
+            cs.endText();
+        }
+        return doc;
+    }
+
+    @Test
+    void judgesSizeAsDrawnNotAsDeclared() throws IOException {
+        try (PDDocument shrunk = documentWithScaledText(100, 0.01f)) {
+            assertEquals(1, findingsFor(shrunk).size(), "100pt scaled down to 1pt is unreadable");
+        }
+        try (PDDocument enlarged = documentWithScaledText(1, 12)) {
+            assertTrue(findingsFor(enlarged).isEmpty(), "1pt scaled up to 12pt is ordinary text");
+        }
+    }
+
+    @Test
     void doesNotFlagOrdinaryVisibleText() throws IOException {
         // The control case: a normal document must produce no findings at all,
         // or every scan reports a detection.

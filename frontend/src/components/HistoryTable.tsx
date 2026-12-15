@@ -12,7 +12,7 @@ export default function HistoryTable({ history, onClear }: HistoryTableProps) {
       <div className="page-header">
         <h2>Scan history</h2>
         <p>
-          Documents you have scanned in this browser. Nothing is sent anywhere or shared —
+          Documents you have scanned in this browser. This history is not shared, and
           the server keeps no record of any scan.
         </p>
       </div>

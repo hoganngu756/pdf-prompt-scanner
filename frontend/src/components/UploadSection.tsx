@@ -95,6 +95,10 @@ export default function UploadSection({
             AI context analysis
           </label>
           <p className="option-desc">Gemini judges intent, catching injections no rule covers.</p>
+          <p className="option-desc">
+            Sends the document's text to Google, which may use it to improve its products.
+            Turn off for sensitive files.
+          </p>
         </div>
 
         {/* These two run server-side on every scan. Named here, as one line rather

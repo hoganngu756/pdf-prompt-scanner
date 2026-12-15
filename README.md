@@ -26,6 +26,8 @@ The result is one of three verdicts:
 
 The server stores nothing. Scan history lives only in your browser.
 
+**Privacy:** with AI analysis on (the default), up to 100,000 characters of the text extracted from your document are sent to Google's Gemini API. The live demo uses the free tier, and Google says free-tier content is used to improve its products. Turn AI analysis off for anything sensitive; the other checks run on the server without calling Gemini.
+
 ## Results
 
 The benchmark in [`benchmark/`](benchmark) runs the scanner against generated PDFs, 75 malicious and 75 benign in each set. The rules were tuned on the first set only. The holdout set was written separately and never used for tuning, so it is the fairest measure. These results are for the rule-based checks only, without AI analysis.
