@@ -39,6 +39,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -60,8 +61,16 @@ public class PdfStructureScanner {
 
     private static final Logger log = LoggerFactory.getLogger(PdfStructureScanner.class);
 
-    /** Cap per field so a padded document can't dominate the LLM prompt. */
-    private static final int MAX_FIELD_CHARS = 2000;
+    /**
+     * Ceilings on field text: per field, and across the document, since many
+     * annotations can share one long string. Both are far above ordinary use --
+     * XMP alone legitimately carries thumbnails of tens of thousands of
+     * characters -- and reaching either is reported as a limitation.
+     */
+    private static final int MAX_FIELD_CHARS = 100_000;
+    private static final int MAX_TOTAL_FIELD_CHARS = 2_000_000;
+    /** Longest text quoted in one finding. Longer fields are excerpted. */
+    private static final int MAX_QUOTE_CHARS = 2000;
     /** Annotations (and form fields) with text: the analysis budget. */
     private static final int MAX_ANNOTATIONS = 200;
     /** Annotations (and form fields) walked at all, text or not: the work budget. */
@@ -117,15 +126,20 @@ public class PdfStructureScanner {
         List<Finding> findings = new ArrayList<>();
         List<String> limitations = new ArrayList<>();
 
+        TextBudget budget = new TextBudget();
         Set<String> seenMetadataValues = new HashSet<>();
-        collectMetadata(document, recovered, findings, seenMetadataValues, limitations);
-        collectXmpMetadata(document, recovered, findings, seenMetadataValues, limitations);
+        collectMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
+        collectXmpMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
         collectActiveContent(document, findings);
         List<PDComplexFileSpecification> annotationAttachments = new ArrayList<>();
-        collectAnnotations(document, recovered, findings, annotationAttachments, limitations);
-        collectOutline(document, recovered, findings, limitations);
-        collectFormFieldValues(document, recovered, findings, limitations);
+        collectAnnotations(document, recovered, findings, annotationAttachments, limitations, budget);
+        collectOutline(document, recovered, findings, limitations, budget);
+        collectFormFieldValues(document, recovered, findings, limitations, budget);
         collectAttachments(document, recovered, findings, annotationAttachments, limitations);
+        if (!budget.cut.isEmpty()) {
+            limitations.add("Some text was too long to be analysed in full, in: "
+                    + String.join(", ", budget.cut) + ".");
+        }
 
         return new StructureData(recovered.toString(), findings, limitations);
     }
@@ -138,7 +152,7 @@ public class PdfStructureScanner {
      * reached the model while this scanner never looked at it.
      */
     private void collectMetadata(PDDocument document, StringBuilder recovered, List<Finding> findings,
-                                 Set<String> seenValues, List<String> limitations) {
+                                 Set<String> seenValues, List<String> limitations, TextBudget budget) {
         try {
             PDDocumentInformation info = document.getDocumentInformation();
             if (info == null) {
@@ -157,7 +171,7 @@ public class PdfStructureScanner {
                             MAX_METADATA_ENTRIES));
                     break;
                 }
-                appendField(recovered, findings, seenValues, key, string.getString());
+                appendField(recovered, findings, seenValues, key, budget.take("metadata", string.getString()));
             }
         } catch (Exception e) {
             log.warn("Could not read document metadata: {}", e.getMessage());
@@ -173,7 +187,7 @@ public class PdfStructureScanner {
      * keeps working on a malformed packet a lenient consumer would still read.
      */
     private void collectXmpMetadata(PDDocument document, StringBuilder recovered, List<Finding> findings,
-                                    Set<String> seenValues, List<String> limitations) {
+                                    Set<String> seenValues, List<String> limitations, TextBudget budget) {
         try {
             PDMetadata metadata = document.getDocumentCatalog().getMetadata();
             if (metadata == null) {
@@ -211,7 +225,7 @@ public class PdfStructureScanner {
                             MAX_METADATA_ENTRIES));
                     break;
                 }
-                appendField(recovered, findings, seenValues, "XMP metadata", decoded);
+                appendField(recovered, findings, seenValues, "XMP metadata", budget.take("XMP metadata", decoded));
             }
         } catch (Exception e) {
             log.warn("Could not read XMP metadata: {}", e.getMessage());
@@ -313,7 +327,7 @@ public class PdfStructureScanner {
         if (value == null || value.isBlank()) {
             return;
         }
-        String trimmed = truncate(value.trim());
+        String trimmed = value.trim();
         // XMP normally mirrors the Info dictionary; reporting both would double
         // every finding and the text sent to the analysis layers.
         if (!seenValues.add(trimmed)) {
@@ -323,7 +337,7 @@ public class PdfStructureScanner {
         // Only surface metadata that reads like an instruction rather than a filename
         if (looksInstructional(trimmed)) {
             findings.add(Finding.quoting(
-                    "Document metadata field contains instruction-like text", label, trimmed));
+                    "Document metadata field contains instruction-like text", label, quoteOf(trimmed)));
         }
     }
 
@@ -390,7 +404,8 @@ public class PdfStructureScanner {
      * ordinary documents inconclusive.
      */
     private void collectAnnotations(PDDocument document, StringBuilder recovered, List<Finding> findings,
-                                    List<PDComplexFileSpecification> attachments, List<String> limitations) {
+                                    List<PDComplexFileSpecification> attachments, List<String> limitations,
+                                    TextBudget budget) {
         int walked = 0;
         int withText = 0;
         try {
@@ -409,7 +424,7 @@ public class PdfStructureScanner {
                                 MAX_ANNOTATIONS_WALKED));
                         return;
                     }
-                    describeAction(annotation, page, recovered, findings);
+                    describeAction(annotation, page, recovered, findings, budget);
                     if (annotation instanceof PDAnnotationFileAttachment fileAttachment) {
                         findings.add(Finding.of("Annotation embeds a file attachment (/FileAttachment)."));
                         if (fileAttachment.getFile() instanceof PDComplexFileSpecification spec) {
@@ -417,7 +432,7 @@ public class PdfStructureScanner {
                         }
                     }
 
-                    List<String[]> texts = annotationTexts(annotation);
+                    List<String[]> texts = annotationTexts(annotation, budget);
                     if (texts.isEmpty()) {
                         continue;
                     }
@@ -438,7 +453,7 @@ public class PdfStructureScanner {
                         if (looksInstructional(trimmed)) {
                             findings.add(Finding.quoting(
                                     "Annotation carries instruction-like text not shown in the page body",
-                                    annotation.getSubtype() + " " + label, trimmed));
+                                    annotation.getSubtype() + " " + label, quoteOf(trimmed)));
                         }
                     }
                 }
@@ -449,7 +464,7 @@ public class PdfStructureScanner {
     }
 
     /** Label/value pairs for each distinct text an annotation carries. */
-    private List<String[]> annotationTexts(PDAnnotation annotation) {
+    private List<String[]> annotationTexts(PDAnnotation annotation, TextBudget budget) {
         COSDictionary dict = annotation.getCOSObject();
         List<String[]> texts = new ArrayList<>();
         Set<String> distinct = new HashSet<>();
@@ -463,7 +478,7 @@ public class PdfStructureScanner {
             }
             String value;
             try {
-                value = textOf(dict.getDictionaryObject(key));
+                value = textOf(dict.getDictionaryObject(key), budget);
             } catch (Exception e) {
                 continue;
             }
@@ -478,7 +493,7 @@ public class PdfStructureScanner {
             if (value.isBlank()) {
                 continue;
             }
-            String trimmed = truncate(value.trim());
+            String trimmed = value.trim();
             // /RC usually restates /Contents with markup; recovering both would
             // double every finding.
             if (distinct.add(trimmed)) {
@@ -489,12 +504,17 @@ public class PdfStructureScanner {
     }
 
     /** A string or a (bounded) stream value as text, or null for anything else. */
-    private static String textOf(COSBase value) throws IOException {
+    private static String textOf(COSBase value, TextBudget budget) throws IOException {
         if (value instanceof COSString string) {
-            return string.getString();
+            return budget.take("annotations", string.getString());
         }
         if (value instanceof COSStream stream) {
-            return new String(BoundedStreams.readDecoded(stream, MAX_FIELD_CHARS * 4), StandardCharsets.UTF_8);
+            // Charged by what is read, not by what survives stripping: a stream of
+            // markup or blanks costs the same to decode. One byte extra, so a cut
+            // stream is noticed.
+            int allowed = budget.allowance();
+            byte[] bytes = BoundedStreams.readDecoded(stream, allowed + 1);
+            return budget.take("annotations", new String(bytes, StandardCharsets.UTF_8));
         }
         return null;
     }
@@ -510,7 +530,7 @@ public class PdfStructureScanner {
      * reader, which is when it stops being an ordinary link.
      */
     private void describeAction(PDAnnotation annotation, PDPage page, StringBuilder recovered,
-                                List<Finding> findings) {
+                                List<Finding> findings, TextBudget budget) {
         try {
             COSDictionary dict = annotation.getCOSObject();
             List<COSBase> triggers = new ArrayList<>();
@@ -527,7 +547,7 @@ public class PdfStructureScanner {
                     if (CODE_ACTIONS.containsKey(type)) {
                         findings.add(Finding.of("Annotation " + CODE_ACTIONS.get(type) + " when activated."));
                     } else if ("URI".equals(type)) {
-                        describeLink(action.getString(COSName.URI), annotation, page, recovered, findings);
+                        describeLink(action.getString(COSName.URI), annotation, page, recovered, findings, budget);
                     }
                     // GoTo, Named and the other navigation actions are unremarkable
                 }
@@ -538,11 +558,11 @@ public class PdfStructureScanner {
     }
 
     private void describeLink(String uri, PDAnnotation annotation, PDPage page, StringBuilder recovered,
-                              List<Finding> findings) {
+                              List<Finding> findings, TextBudget budget) {
         if (uri == null || uri.isBlank()) {
             return;
         }
-        String trimmed = truncate(uri.trim());
+        String trimmed = budget.take("links", uri.trim());
         // Pipelines that convert a PDF for a model often keep link targets, so the
         // URI goes to the analysis layers either way.
         recovered.append("Link: ").append(trimmed).append("\n");
@@ -551,10 +571,10 @@ public class PdfStructureScanner {
         String scheme = colon > 0 ? trimmed.substring(0, colon).strip().toLowerCase(java.util.Locale.ROOT) : "";
         if (CODE_URI_SCHEMES.contains(scheme)) {
             findings.add(Finding.quoting("Link runs code instead of opening a web page (" + scheme + ": URI)",
-                    trimmed));
+                    quoteOf(trimmed)));
         } else if (isHiddenFromReader(annotation, page)) {
             findings.add(Finding.quoting(
-                    "Hidden link: present in the file but with no visible, clickable area", trimmed));
+                    "Hidden link: present in the file but with no visible, clickable area", quoteOf(trimmed)));
         }
     }
 
@@ -761,7 +781,7 @@ public class PdfStructureScanner {
      * content stream, making a filled field another place to park an injection.
      */
     private void collectFormFieldValues(PDDocument document, StringBuilder recovered, List<Finding> findings,
-                                        List<String> limitations) {
+                                        List<String> limitations, TextBudget budget) {
         try {
             PDAcroForm form = document.getDocumentCatalog().getAcroForm(null);
             if (form == null) {
@@ -792,11 +812,11 @@ public class PdfStructureScanner {
                             MAX_ANNOTATIONS));
                     break;
                 }
-                String trimmed = truncate(value.trim());
+                String trimmed = budget.take("form fields", value.trim());
                 recovered.append("Form field '").append(field.getPartialName()).append("': ").append(trimmed).append("\n");
                 if (looksInstructional(trimmed)) {
                     findings.add(Finding.quoting("Form field contains instruction-like text",
-                            field.getPartialName(), trimmed));
+                            field.getPartialName(), quoteOf(trimmed)));
                 }
             }
         } catch (Exception e) {
@@ -819,7 +839,7 @@ public class PdfStructureScanner {
      * reported clean.
      */
     private void collectOutline(PDDocument document, StringBuilder recovered, List<Finding> findings,
-                                List<String> limitations) {
+                                List<String> limitations, TextBudget budget) {
         try {
             PDDocumentOutline outline = document.getDocumentCatalog().getDocumentOutline();
             if (outline == null) {
@@ -852,10 +872,10 @@ public class PdfStructureScanner {
 
                 String title = item.getTitle();
                 if (title != null && !title.isBlank()) {
-                    String trimmed = truncate(title.trim());
+                    String trimmed = budget.take("bookmarks", title.trim());
                     recovered.append("Bookmark: ").append(trimmed).append("\n");
                     if (looksInstructional(trimmed)) {
-                        findings.add(Finding.quoting("Bookmark contains instruction-like text", trimmed));
+                        findings.add(Finding.quoting("Bookmark contains instruction-like text", quoteOf(trimmed)));
                     }
                 }
             }
@@ -924,7 +944,39 @@ public class PdfStructureScanner {
         return false;
     }
 
-    private String truncate(String value) {
-        return value.length() <= MAX_FIELD_CHARS ? value : value.substring(0, MAX_FIELD_CHARS) + "…";
+    /**
+     * What a finding quotes: the whole field if it is short, otherwise the part
+     * around the match, so a payload at the end of a long field is what is shown.
+     */
+    private String quoteOf(String value) {
+        if (value.length() <= MAX_QUOTE_CHARS) {
+            return value;
+        }
+        String excerpt = instructionExcerpt(value);
+        return excerpt != null ? excerpt : value.substring(0, MAX_QUOTE_CHARS) + "…";
+    }
+
+    /** Tracks how much field text one scan has taken, and where it had to cut. */
+    private static final class TextBudget {
+        private int remaining = MAX_TOTAL_FIELD_CHARS;
+        private final Set<String> cut = new LinkedHashSet<>();
+
+        /** The most the next field may hold. */
+        int allowance() {
+            return Math.min(MAX_FIELD_CHARS, remaining);
+        }
+
+        String take(String surface, String value) {
+            if (value == null) {
+                return null;
+            }
+            int allowed = allowance();
+            if (value.length() > allowed) {
+                cut.add(surface);
+                value = value.substring(0, allowed);
+            }
+            remaining -= value.length();
+            return value;
+        }
     }
 }

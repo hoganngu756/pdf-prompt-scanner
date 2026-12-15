@@ -498,6 +498,84 @@ class PdfStructureScannerTest {
                 .getThreadAllocatedBytes(Thread.currentThread().threadId());
     }
 
+    // ----- long fields -----
+
+    /** Well past the 2,000 characters at which fields used to be cut without a word. */
+    private static final String BURIED = "x ".repeat(5_000) + PAYLOAD;
+
+    private static void assertBuriedPayloadIsSeen(PdfStructureScanner.StructureData data) {
+        assertTrue(data.hiddenText().contains(PAYLOAD), "payload must reach the analysis layers");
+        assertTrue(data.findings().stream().anyMatch(f -> f.quote() != null && f.quote().contains(PAYLOAD)
+                && f.quote().length() < 1_000), "finding should quote the part around the match");
+        assertTrue(data.limitations().isEmpty(), data.limitations().toString());
+    }
+
+    @Test
+    void scan_ReadsAPayloadBuriedDeepInMetadata() throws IOException {
+        try (PDDocument doc = documentWith("Report", BURIED)) {
+            assertBuriedPayloadIsSeen(scanner.scan(doc));
+        }
+    }
+
+    @Test
+    void scan_ReadsAPayloadBuriedDeepInAnAnnotationBookmarkOrFormField() throws IOException {
+        try (PDDocument doc = documentWithAnnotations(List.of(note(BURIED)))) {
+            assertBuriedPayloadIsSeen(scanner.scan(doc));
+        }
+        try (PDDocument doc = new PDDocument()) {
+            doc.addPage(new PDPage());
+            attachOutline(doc).addLast(bookmark(BURIED));
+            assertBuriedPayloadIsSeen(scanner.scan(doc));
+        }
+        try (PDDocument doc = documentWithFields(1, false)) {
+            doc.getDocumentCatalog().getAcroForm(null).getFields().get(0).getCOSObject()
+                    .setString(COSName.V, BURIED);
+            assertBuriedPayloadIsSeen(scanner.scan(doc));
+        }
+    }
+
+    @Test
+    void scan_ReportsAFieldTooLongToAnalyseInFull() throws IOException {
+        try (PDDocument doc = documentWith("Report", "x".repeat(100_001))) {
+            List<String> limitations = scanner.scan(doc).limitations();
+
+            assertTrue(limitations.stream().anyMatch(l -> l.contains("too long") && l.contains("metadata")),
+                    limitations.toString());
+        }
+    }
+
+    @Test
+    void scan_ReportsARichTextStreamCutEvenWhenStrippingLeavesLittle() throws IOException {
+        try (PDDocument doc = documentWithAnnotations(List.of(note("short")))) {
+            COSStream rich = doc.getDocument().createCOSStream();
+            try (java.io.OutputStream out = rich.createOutputStream()) {
+                out.write(("<p>" + "<b></b>".repeat(20_000) + PAYLOAD + "</p>").getBytes(StandardCharsets.UTF_8));
+            }
+            doc.getPage(0).getAnnotations().get(0).getCOSObject().setItem(COSName.RC, rich);
+
+            List<String> limitations = scanner.scan(doc).limitations();
+
+            assertTrue(limitations.stream().anyMatch(l -> l.contains("too long")), limitations.toString());
+        }
+    }
+
+    @Test
+    void scan_BoundsTheTotalWhenManyAnnotationsShareOneLongString() throws IOException {
+        COSString shared = new COSString("x".repeat(100_000));
+        List<PDAnnotation> notes = new ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            PDAnnotationText annotation = note("");
+            annotation.getCOSObject().setItem(COSName.CONTENTS, shared);
+            notes.add(annotation);
+        }
+        try (PDDocument doc = documentWithAnnotations(notes)) {
+            PdfStructureScanner.StructureData data = scanner.scan(doc);
+
+            assertTrue(data.hiddenText().length() < 2_100_000);
+            assertTrue(data.limitations().stream().anyMatch(l -> l.contains("too long")));
+        }
+    }
+
     // ----- annotations -----
 
     private static PDDocument documentWithAnnotations(List<PDAnnotation> annotations) {
