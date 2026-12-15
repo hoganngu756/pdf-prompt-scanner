@@ -36,8 +36,14 @@ public class LlmScannerService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
     @Value("${gemini.api.key:}")
     private String geminiApiKey;
+
+    /** Configurable because Google retires models on its own schedule. */
+    @Value("${gemini.model:" + DEFAULT_MODEL + "}")
+    private String geminiModel = DEFAULT_MODEL;
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -61,7 +67,7 @@ public class LlmScannerService {
             // The key travels in a header, not the query string. Query strings are
             // routinely captured by proxies, access logs and error reporters; a
             // header keeps the credential out of all of them.
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel + ":generateContent";
 
             String boundedText = text;
             if (boundedText.length() > MAX_INPUT_CHARS) {

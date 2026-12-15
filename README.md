@@ -82,6 +82,7 @@ On Apple Silicon, Homebrew installs Tesseract where Java doesn't look, so OCR fa
 | Variable | Default | Purpose |
 |---|---|---|
 | `GEMINI_API_KEY` | none | Turns on AI analysis |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model used for AI analysis |
 | `TRUSTED_PROXY_COUNT` | `1` | Number of proxies in front of the server. Use `0` locally. |
 | `ALLOWED_ORIGINS` | localhost and the Vercel URL | Websites allowed to call the API |
 | `VITE_API_BASE_URL` | `http://localhost:8080/api` | Frontend's pointer to the backend |
