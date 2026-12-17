@@ -30,6 +30,16 @@ function App() {
   // saves the user a full upload that the server would only reject at the end.
   const MAX_FILE_BYTES = 10 * 1024 * 1024
 
+  // A scan still running belongs to the previous file. Drop it, so its result
+  // can't appear under the new file's name.
+  const discardScan = () => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setLoading(false)
+    setCancelled(false)
+    setResults(null)
+  }
+
   const acceptFile = (candidate: File): boolean => {
     const isPdf =
       candidate.type === 'application/pdf' || candidate.name.toLowerCase().endsWith('.pdf')
@@ -43,8 +53,8 @@ function App() {
       )
       return false
     }
+    discardScan()
     setFile(candidate)
-    setResults(null)
     return true
   }
 
@@ -59,6 +69,7 @@ function App() {
   // Takes the file explicitly so callers can scan immediately after selecting one,
   // without waiting for the `file` state update to land.
   const runScan = async (targetFile: File) => {
+    abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
     setLoading(true)
@@ -67,10 +78,13 @@ function App() {
 
     try {
       const scanResults = await api.scan(targetFile, useLLM, useHeuristics, controller.signal)
+      // Replaced while in flight: whatever is on screen now is not this scan's.
+      if (abortRef.current !== controller) return
       setResults(scanResults)
       // Recorded in this browser only; the server keeps nothing.
       setHistory(recordScan(targetFile.name, scanResults))
     } catch (error) {
+      if (abortRef.current !== controller) return
       // The user asked for this one; it is not a failure to report as one.
       if ((error as Error)?.name === 'AbortError') {
         setCancelled(true)
@@ -80,8 +94,10 @@ function App() {
       const errorMsg = error instanceof Error ? error.message : 'Failed to connect to the server'
       setResults({ error: errorMsg })
     } finally {
-      abortRef.current = null
-      setLoading(false)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        setLoading(false)
+      }
     }
   }
 
