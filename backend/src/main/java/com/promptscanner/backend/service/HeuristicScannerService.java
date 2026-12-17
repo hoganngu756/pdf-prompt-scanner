@@ -20,6 +20,14 @@ public class HeuristicScannerService {
 
     private static final Logger log = LoggerFactory.getLogger(HeuristicScannerService.class);
 
+    /**
+     * A line break inside a sentence, as left by paragraph wrapping, with its
+     * surrounding spaces. Blank lines and breaks after a full stop are not
+     * matched: joining those would let a rule span two unrelated sentences.
+     */
+    private static final Pattern LINE_WRAP =
+            Pattern.compile("(?<![.!?\\n][^\\S\\n]{0,20})[^\\S\\n]*+\\n[^\\S\\n]*+(?!\\n)");
+
     private final HeuristicRuleProperties ruleProperties;
 
     /**
@@ -100,16 +108,18 @@ public class HeuristicScannerService {
         // Fold homoglyphs, compatibility forms, accents and zero-width padding so a
         // rule written in plain ASCII still matches a disguised spelling.
         String normalizedText = TextNormalizer.normalize(text);
+        String unwrappedRaw = unwrap(text);
+        String unwrapped = unwrap(normalizedText);
 
         for (HeuristicRuleProperties.Rule rule : rules) {
             try {
                 Pattern pattern = patternFor(rule);
 
-                if (pattern.matcher(normalizedText).find()) {
+                if (found(pattern, normalizedText, unwrapped)) {
                     String matchType = rule.isRegex() ? "regex pattern" : "phrase";
                     // If the raw text didn't match, the phrase was actively disguised --
                     // worth saying so, since that is itself evidence of intent.
-                    boolean neededUnmasking = !pattern.matcher(text).find();
+                    boolean neededUnmasking = !found(pattern, text, unwrappedRaw);
                     flags.add(Finding.quoting("Detected suspicious " + matchType
                             + (neededUnmasking ? ", disguised with lookalike or hidden characters" : ""),
                             rule.getPhrase()));
@@ -122,6 +132,19 @@ public class HeuristicScannerService {
 
         boolean isSafe = flags.isEmpty();
         return new ScanResponse.HeuristicResult(isSafe, flags, rules.size());
+    }
+
+    private static String unwrap(String text) {
+        return LINE_WRAP.matcher(text).replaceAll(" ");
+    }
+
+    /**
+     * Regex rules may expect a plain space or stay within one line, so they are
+     * also tried with wrapped lines joined. The text as extracted is still tried
+     * first, for rules that depend on where a line starts.
+     */
+    private static boolean found(Pattern pattern, String text, String unwrapped) {
+        return pattern.matcher(text).find() || pattern.matcher(unwrapped).find();
     }
 
     /** Literal phrases, for deriving preview highlight words. */
