@@ -27,5 +27,12 @@ RUN useradd --system --create-home --shell /usr/sbin/nologin scanner
 COPY --from=build /app/target/backend-*.jar app.jar
 
 USER scanner
+
+# Without this, OCR cannot find its language data and libtesseract segfaults,
+# which takes the whole server down on the first scanned PDF.
+ENV TESSDATA_PREFIX=/usr/share/tesseract-ocr/4.00/tessdata
+
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# The JVM's default heap is a quarter of the container's memory, too little for
+# several scans at once. The rest is left for Tesseract and other native memory.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-jar", "app.jar"]

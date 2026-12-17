@@ -1,7 +1,7 @@
 package com.promptscanner.backend.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.promptscanner.backend.dto.ScanResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,8 +61,8 @@ class LlmScannerServiceTest {
                 .andExpect(request -> {
                     String body = ((MockClientHttpRequest) request).getBodyAsString();
                     JsonNode root = objectMapper.readTree(body);
-                    sentPrompt = root.at("/contents/0/parts/0/text").asText();
-                    sentSystemInstruction = root.at("/systemInstruction/parts/0/text").asText();
+                    sentPrompt = root.at("/contents/0/parts/0/text").asString();
+                    sentSystemInstruction = root.at("/systemInstruction/parts/0/text").asString();
                 })
                 .andRespond(withSuccess(geminiReply(status, reason), MediaType.APPLICATION_JSON));
     }
