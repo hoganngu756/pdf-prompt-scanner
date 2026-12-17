@@ -59,6 +59,19 @@ describe('overallVerdict', () => {
     expect(verdict.headline).toBe('No injection found');
   });
 
+  it('never reports clean when the text was not checked', () => {
+    const verdict = overallVerdict(
+      buildChecks(clean({ heuristicResult: undefined, llmResult: undefined })),
+    );
+    expect(verdict.state).toBe('warn');
+    expect(verdict.summary).toContain('text was not checked');
+  });
+
+  it('reports clean when either text check ran', () => {
+    expect(overallVerdict(buildChecks(clean({ llmResult: undefined }))).state).toBe('safe');
+    expect(overallVerdict(buildChecks(clean({ heuristicResult: undefined }))).state).toBe('safe');
+  });
+
   it('reports detection and counts the flagged checks', () => {
     const verdict = overallVerdict(
       buildChecks(

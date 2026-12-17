@@ -23,6 +23,9 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 /** Not a detection layer, so it is left out of the "N of M checks" counts. */
 const COVERAGE = 'Scan coverage';
 
+/** The layers that read the text for injected instructions. Both are optional. */
+const TEXT_CHECKS = ['Heuristic rules', 'AI context analysis'];
+
 /** Flattens a scan response into the rows the report renders. */
 export function buildChecks(results: ScanResponse): Check[] {
   const checks: Check[] = [];
@@ -128,6 +131,16 @@ export function overallVerdict(checks: Check[]): Verdict {
       state: 'warn',
       headline: 'Inconclusive',
       summary: 'A check could not run properly, so this document has not been fully examined.',
+    };
+  }
+
+  // The other layers find hidden text and suspicious structure, but neither
+  // reads what the text says. An injection in plain sight passes both.
+  if (!layers.some((c) => TEXT_CHECKS.includes(c.name))) {
+    return {
+      state: 'warn',
+      headline: 'Inconclusive',
+      summary: 'The text was not checked for injected instructions. Turn on heuristic rules or AI analysis and scan again.',
     };
   }
 
