@@ -2,6 +2,7 @@ package com.promptscanner.backend.service;
 
 import com.promptscanner.backend.dto.Finding;
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.util.TagCharacters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,8 @@ import java.util.List;
 public class ScanOrchestrationService {
 
     private static final Logger log = LoggerFactory.getLogger(ScanOrchestrationService.class);
+
+    private static final int MAX_QUOTE_CHARS = 2000;
 
     private final PdfScannerService pdfScannerService;
     private final HeuristicScannerService heuristicScannerService;
@@ -44,7 +47,12 @@ public class ScanOrchestrationService {
         PdfScannerService.PdfData pdfData = pdfScannerService.processPdf(
                 file, PdfScannerService.highlightWordsFrom(heuristicScannerService.literalPhrases()));
 
-        String extractedText = pdfData.extractedText();
+        // Tag characters are taken out of the text and what they spell is put at
+        // the front, so both text checks read it, within the AI layer's input cap.
+        TagCharacters.Split tags = TagCharacters.split(pdfData.extractedText());
+        String extractedText = tags.hidden().isEmpty()
+                ? tags.visible()
+                : tags.hidden() + "\n" + tags.visible();
         response.setPreviewImagesBase64(pdfData.previewImagesBase64());
         response.setPreviewPageNumbers(pdfData.previewPageNumbers());
         List<String> limitations = new ArrayList<>(pdfData.limitations());
@@ -52,7 +60,11 @@ public class ScanOrchestrationService {
         boolean isOverallSafe = true;
 
         // Visual obfuscation
-        List<Finding> voFindings = pdfData.visualObfuscationFindings();
+        List<Finding> voFindings = new ArrayList<>(pdfData.visualObfuscationFindings());
+        if (!tags.hidden().isEmpty()) {
+            voFindings.add(Finding.quoting("Hidden text written in invisible Unicode tag characters",
+                    tags.hidden().substring(0, Math.min(tags.hidden().length(), MAX_QUOTE_CHARS))));
+        }
         response.setVisualObfuscationResult(
                 new ScanResponse.VisualObfuscationResult(voFindings.isEmpty(), voFindings));
         if (!voFindings.isEmpty()) {

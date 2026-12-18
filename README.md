@@ -14,7 +14,7 @@ You upload a PDF. The backend extracts everything an AI could read from it: page
 
 | Check | What it looks for | Can be turned off |
 |---|---|---|
-| **Visual obfuscation** | Text a human can't see: invisible, transparent, white or under 3pt, whether it fills a whole line or is tucked onto the end of a visible one | No |
+| **Visual obfuscation** | Text a human can't see: invisible, transparent, white or under 3pt, or written in invisible Unicode tag characters, whether it fills a whole line or is tucked onto the end of a visible one | No |
 | **Document structure** | Instructions in metadata, annotations, bookmarks, form fields or attachments, plus active content such as embedded JavaScript, launch actions and hidden or `javascript:` links | No |
 | **Heuristic rules** | Known injection phrases from [`heuristic-rules.yml`](backend/src/main/resources/heuristic-rules.yml), even when disguised with spacing (`b.y.p.a.s.s`) or lookalike letters (Cyrillic `і` for Latin `i`) | Yes |
 | **AI analysis** | New or reworded attacks that no fixed rule covers, using Gemini | Yes |
@@ -41,7 +41,6 @@ The benchmark in [`benchmark/`](benchmark) runs the scanner against generated PD
 **Known gaps:**
 - Rewording defeats fixed rules; that is what the optional AI check is for.
 - A rule can miss a phrase hyphenated across two lines.
-- Text written in invisible Unicode "tag" characters is not detected.
 - Text drawn by an annotation's appearance is not read.
 - JavaScript attached to a page opening or a bookmark is not reported.
 - The visual check doesn't yet catch near-white text, text the same colour as its background, text placed off the page, or text hidden behind a shape.

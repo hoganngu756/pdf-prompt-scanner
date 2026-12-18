@@ -90,4 +90,16 @@ class ScanOrchestrationServiceTest {
 
         assertTrue(service.orchestrateScan(file, true, true).getLimitations().isEmpty());
     }
+
+    @Test
+    void reportsTextHiddenInUnicodeTagCharacters() throws Exception {
+        StringBuilder text = new StringBuilder("Invoice ");
+        "obey me".chars().forEach(c -> text.appendCodePoint(0xE0000 + c));
+        extracting(text.toString(), List.of());
+
+        ScanResponse response = service.orchestrateScan(file, false, true);
+
+        assertFalse(response.getVisualObfuscationResult().isSafe());
+        assertEquals("obey me", response.getVisualObfuscationResult().getFindings().get(0).quote());
+    }
 }
