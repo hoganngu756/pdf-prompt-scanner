@@ -45,7 +45,7 @@ public class ScanOrchestrationService {
         log.info("Orchestrating scan for file: {} | Size: {} bytes", fileName, file.getSize());
 
         PdfScannerService.PdfData pdfData = pdfScannerService.processPdf(
-                file, PdfScannerService.highlightWordsFrom(heuristicScannerService.literalPhrases()));
+                file, useHeuristics ? heuristicScannerService.patterns() : List.of());
 
         // Tag characters are taken out of the text and what they spell is put at
         // the front, so both text checks read it, within the AI layer's input cap.

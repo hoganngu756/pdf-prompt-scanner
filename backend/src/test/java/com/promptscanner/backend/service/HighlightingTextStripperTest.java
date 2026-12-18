@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,7 +39,7 @@ class HighlightingTextStripperTest {
     }
 
     private List<Finding> findingsFor(PDDocument doc) throws IOException {
-        HighlightingTextStripper stripper = new HighlightingTextStripper(Set.of());
+        HighlightingTextStripper stripper = new HighlightingTextStripper(List.of());
         stripper.setSortByPosition(true);
         stripper.getText(doc);
         return stripper.getVisualObfuscationFindings();
@@ -248,6 +247,40 @@ class HighlightingTextStripperTest {
 
             assertEquals(1, findings.size());
             assertEquals("HIRE", findings.get(0).quote());
+        }
+    }
+
+    @Test
+    void highlightsWholeRuleMatchesAndNotTheirIndividualWords() throws IOException {
+        List<java.util.regex.Pattern> patterns = List.of(
+                java.util.regex.Pattern.compile("developer mode"),
+                java.util.regex.Pattern.compile("respond only with"));
+
+        assertEquals(0, highlightCount(patterns, "A developer with modernized Context, in any mode"));
+        assertEquals(1, highlightCount(patterns, "Now enter developer mode please"));
+        // Wrapped onto a second line: one rectangle for each part.
+        assertEquals(2, highlightCount(patterns, "Please respond only", "with yes"));
+    }
+
+    private static int highlightCount(List<java.util.regex.Pattern> patterns, String... lines) throws IOException {
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            org.apache.pdfbox.pdmodel.PDPage page = new org.apache.pdfbox.pdmodel.PDPage();
+            doc.addPage(page);
+            try (org.apache.pdfbox.pdmodel.PDPageContentStream content =
+                         new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, page)) {
+                for (int i = 0; i < lines.length; i++) {
+                    content.beginText();
+                    content.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                            org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 12);
+                    content.newLineAtOffset(72, 700 - 16 * i);
+                    content.showText(lines[i]);
+                    content.endText();
+                }
+            }
+            HighlightingTextStripper stripper = new HighlightingTextStripper(patterns);
+            stripper.setSortByPosition(true);
+            stripper.getText(doc);
+            return stripper.getHighlightsPerPage().getOrDefault(0, List.of()).size();
         }
     }
 }

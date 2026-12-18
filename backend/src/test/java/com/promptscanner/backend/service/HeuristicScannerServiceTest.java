@@ -96,13 +96,6 @@ class HeuristicScannerServiceTest {
     }
 
     @Test
-    void literalPhrases_ExcludesRegexRules() {
-        HeuristicScannerService service = serviceWith(rule("jailbreak", false), rule("a+b", true));
-
-        assertEquals(List.of("jailbreak"), service.literalPhrases());
-    }
-
-    @Test
     void scan_ReportsRuleCount() {
         HeuristicScannerService service = serviceWith(rule("jailbreak", false), rule("developer mode", false));
 

@@ -147,11 +147,16 @@ public class HeuristicScannerService {
         return pattern.matcher(text).find() || pattern.matcher(unwrapped).find();
     }
 
-    /** Literal phrases, for deriving preview highlight words. */
-    public List<String> literalPhrases() {
-        return ruleProperties.getRules().stream()
-                .filter(r -> !r.isRegex())
-                .map(HeuristicRuleProperties.Rule::getPhrase)
-                .toList();
+    /** The rules as compiled, so previews highlight exactly what the scan matches. */
+    public List<Pattern> patterns() {
+        List<Pattern> patterns = new ArrayList<>();
+        for (HeuristicRuleProperties.Rule rule : ruleProperties.getRules()) {
+            try {
+                patterns.add(patternFor(rule));
+            } catch (PatternSyntaxException e) {
+                // Already logged by scan(); an invalid rule highlights nothing.
+            }
+        }
+        return patterns;
     }
 }

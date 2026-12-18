@@ -20,6 +20,10 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
+import com.promptscanner.backend.util.TextNormalizer;
+import java.util.BitSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.*;
 import java.util.function.Predicate;
 
@@ -27,7 +31,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     private static final Logger log = LoggerFactory.getLogger(HighlightingTextStripper.class);
 
-    private final Set<String> highlightWords;
+    private final List<Pattern> highlightPatterns;
+    private final StringBuilder pageText = new StringBuilder();
+    private final List<TextPosition> pageGlyphs = new ArrayList<>();
     private final List<Finding> visualObfuscationFindings = new ArrayList<>();
     private final Map<Integer, List<PDRectangle>> highlightsPerPage = new HashMap<>();
     private final Map<TextPosition, float[]> characterColors = new java.util.IdentityHashMap<>();
@@ -79,12 +85,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private final OperatorBudget budget;
     private int incompletePages = 0;
 
-    public HighlightingTextStripper(Set<String> highlightWords) throws IOException {
-        this(highlightWords, new OperatorBudget(TIME_LIMIT));
+    public HighlightingTextStripper(List<Pattern> highlightPatterns) throws IOException {
+        this(highlightPatterns, new OperatorBudget(TIME_LIMIT));
     }
 
-    HighlightingTextStripper(Set<String> highlightWords, OperatorBudget budget) throws IOException {
-        this.highlightWords = highlightWords;
+    HighlightingTextStripper(List<Pattern> highlightPatterns, OperatorBudget budget) throws IOException {
+        this.highlightPatterns = highlightPatterns;
         this.budget = budget;
         addOperator(new SetNonStrokingColor(this));
         addOperator(new SetNonStrokingColorSpace(this));
@@ -135,6 +141,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
         currentPageIndex = getCurrentPageNo() - 1;
         // Per-glyph state is only consulted within the page being written, so
         // clearing here keeps these from growing across the whole document.
+        pageText.setLength(0);
+        pageGlyphs.clear();
         characterColors.clear();
         invisibleModeGlyphs.clear();
         transparentGlyphs.clear();
@@ -264,11 +272,92 @@ public class HighlightingTextStripper extends PDFTextStripper {
             }
         }
 
-        String lowerText = text.toLowerCase();
-        for (String word : highlightWords) {
-            if (lowerText.contains(word)) {
-                addHighlight(computeBoundingBox(textPositions));
-                break;
+        collect(textPositions);
+    }
+
+    @Override
+    protected void writeWordSeparator() throws IOException {
+        super.writeWordSeparator();
+        append(" ", null);
+    }
+
+    @Override
+    protected void writeLineSeparator() throws IOException {
+        super.writeLineSeparator();
+        append("\n", null);
+    }
+
+    @Override
+    protected void endPage(PDPage page) throws IOException {
+        highlightRuleMatches();
+        super.endPage(page);
+    }
+
+    /** Adds the glyphs to the page text the rules are matched against, remembering where each came from. */
+    private void collect(List<TextPosition> textPositions) {
+        TextPosition previous = null;
+        for (TextPosition tp : textPositions) {
+            if (previous != null && tp.getXDirAdj() - (previous.getXDirAdj() + previous.getWidthDirAdj())
+                    > previous.getWidthOfSpace() * 0.5f) {
+                append(" ", null);
+            }
+            // Folded one glyph at a time, so a disguised spelling still matches
+            // while every character keeps its position.
+            append(TextNormalizer.normalize(tp.getUnicode()), tp);
+            previous = tp;
+        }
+    }
+
+    private void append(String value, TextPosition source) {
+        if (highlightPatterns.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            pageText.append(value.charAt(i));
+            pageGlyphs.add(source);
+        }
+    }
+
+    /**
+     * Highlights the glyphs of every whole rule match on the page. Matching single
+     * words from the rules instead lit up ordinary prose: "with", "developer", and
+     * "modernized" for the "mode" in "developer mode".
+     */
+    private void highlightRuleMatches() {
+        String lines = pageText.toString();
+        // A rule may span a wrapped line, but not two sentences.
+        char[] joined = lines.toCharArray();
+        char lastVisible = 0;
+        for (int i = 0; i < joined.length; i++) {
+            if (joined[i] == '\n' && ".!?\n".indexOf(lastVisible) < 0) {
+                joined[i] = ' ';
+            }
+            if (lines.charAt(i) != ' ') {
+                lastVisible = lines.charAt(i);
+            }
+        }
+
+        BitSet matched = new BitSet(lines.length());
+        for (String candidate : List.of(lines, new String(joined))) {
+            for (Pattern pattern : highlightPatterns) {
+                Matcher matcher = pattern.matcher(candidate);
+                for (int found = 0; found < MAX_HIGHLIGHTS_PER_PAGE && matcher.find(); found++) {
+                    matched.set(matcher.start(), matcher.end());
+                }
+            }
+        }
+
+        // One rectangle per matched stretch of a line.
+        List<TextPosition> stretch = new ArrayList<>();
+        for (int i = 0; i <= lines.length(); i++) {
+            boolean inStretch = i < lines.length() && matched.get(i) && lines.charAt(i) != '\n';
+            if (inStretch) {
+                if (pageGlyphs.get(i) != null) {
+                    stretch.add(pageGlyphs.get(i));
+                }
+            } else if (!stretch.isEmpty()) {
+                addHighlight(computeBoundingBox(stretch));
+                stretch.clear();
             }
         }
     }

@@ -6,7 +6,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
-import java.util.Set;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -21,14 +21,14 @@ class ScanOrchestrationServiceTest {
 
     private final PdfScannerService pdfScanner = new PdfScannerService(null, null) {
         @Override
-        public PdfData processPdf(MultipartFile file, Set<String> highlightWords) {
+        public PdfData processPdf(MultipartFile file, List<Pattern> highlightPatterns) {
             return extracted;
         }
     };
 
     private final HeuristicScannerService heuristics = new HeuristicScannerService(null) {
         @Override
-        public List<String> literalPhrases() {
+        public List<Pattern> patterns() {
             return List.of();
         }
 

@@ -18,7 +18,6 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -64,7 +63,7 @@ class OperatorBudgetTest {
             addBombPage(document, "before the bomb");
             addTextPage(document, "on the next page");
 
-            HighlightingTextStripper stripper = new HighlightingTextStripper(Set.of(), smallBudget());
+            HighlightingTextStripper stripper = new HighlightingTextStripper(List.of(), smallBudget());
             String text = stripper.getText(document);
 
             assertTrue(text.contains("before the bomb"), text);
@@ -80,7 +79,7 @@ class OperatorBudgetTest {
             addTextPage(document, "two");
 
             HighlightingTextStripper stripper = new HighlightingTextStripper(
-                    Set.of(), new OperatorBudget(Duration.ZERO));
+                    List.of(), new OperatorBudget(Duration.ZERO));
             stripper.getText(document);
 
             assertEquals(2, stripper.getIncompletePages());

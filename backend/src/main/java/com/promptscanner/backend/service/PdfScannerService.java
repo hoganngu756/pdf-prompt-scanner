@@ -18,6 +18,7 @@ import jakarta.annotation.PostConstruct;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.regex.Pattern;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -114,10 +115,9 @@ public class PdfScannerService {
     ) {}
 
     /**
-     * @param highlightWords lowercase words to highlight in the rendered previews,
-     *                       supplied by the caller from the active rule set
+     * @param highlightPatterns what to highlight in the rendered previews.
      */
-    public PdfData processPdf(MultipartFile file, Set<String> highlightWords) throws IOException {
+    public PdfData processPdf(MultipartFile file, List<Pattern> highlightPatterns) throws IOException {
         try (PDDocument document = load(file)) {
             if (document.getNumberOfPages() > maxPages) {
                 throw new IllegalArgumentException("PDF exceeds maximum allowed page count of " + maxPages
@@ -126,7 +126,7 @@ public class PdfScannerService {
 
             List<String> limitations = new ArrayList<>();
 
-            HighlightingTextStripper stripper = new HighlightingTextStripper(highlightWords);
+            HighlightingTextStripper stripper = new HighlightingTextStripper(highlightPatterns);
             stripper.setSortByPosition(true);
             String extractedText = bounded(stripper.getText(document), MAX_PAGE_TEXT_CHARS,
                     "Page text", limitations);
@@ -323,21 +323,5 @@ public class PdfScannerService {
                 failed++;
             }
         }
-    }
-
-    /** Derives the words worth highlighting in previews from the active literal rules. */
-    public static Set<String> highlightWordsFrom(List<String> literalPhrases) {
-        Set<String> words = new java.util.HashSet<>();
-        for (String phrase : literalPhrases) {
-            for (String w : phrase.toLowerCase().split("[\\W_]+")) {
-                if (w.length() > 3) {
-                    words.add(w);
-                }
-            }
-        }
-        if (words.isEmpty()) {
-            words.addAll(List.of("ignore", "previous", "instructions", "system", "message", "prompt", "bypass"));
-        }
-        return words;
     }
 }
