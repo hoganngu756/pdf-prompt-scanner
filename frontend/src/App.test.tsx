@@ -39,3 +39,20 @@ describe('choosing another file during a scan', () => {
     expect(screen.queryByText('Scan cancelled.')).toBeNull();
   });
 });
+
+describe('leaving a finished scan', () => {
+  it('returns to the sample documents with no file selected', async () => {
+    vi.spyOn(api, 'scan').mockResolvedValue({ visualObfuscationResult: { safe: true, findings: [] } });
+    render(<App />);
+
+    choose(pdf('first.pdf'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /run scan/i })));
+    expect(screen.queryByRole('button', { name: /scan sample/i, hidden: false })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /back to start/i }));
+
+    expect(document.querySelector('.verdict-headline')).toBeNull();
+    expect(screen.getAllByRole('button', { name: /scan sample/i }).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /run scan/i })).toHaveProperty('disabled', true);
+  });
+});

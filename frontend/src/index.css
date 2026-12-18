@@ -252,6 +252,8 @@ header h1.main-logo {
    not a section of its own — no rule, no padding block. */
 .work > .empty-state { padding: 0; border-top: none; }
 
+.work-back { align-self: flex-start; }
+
 /* ===== Upload rail ===== */
 .upload-section { display: flex; flex-direction: column; gap: var(--s-5); }
 

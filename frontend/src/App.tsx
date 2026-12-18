@@ -7,6 +7,7 @@ import RulesManager from './components/RulesManager'
 import WelcomeGuide from './components/WelcomeGuide'
 import ExamplePdfs from './components/ExamplePdfs'
 import { Toaster, toast } from 'react-hot-toast'
+import { ArrowLeft } from 'lucide-react'
 import { ScanResponse } from './types'
 import './index.css'
 
@@ -38,6 +39,11 @@ function App() {
     setLoading(false)
     setCancelled(false)
     setResults(null)
+  }
+
+  const backToStart = () => {
+    discardScan()
+    setFile(null)
   }
 
   const acceptFile = (candidate: File): boolean => {
@@ -206,6 +212,12 @@ function App() {
           </div>
           <div className="work" ref={workRef}>
             <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
+            {results && !loading && (
+              <button type="button" className="btn-secondary work-back" onClick={backToStart}>
+                <ArrowLeft size={14} />
+                Back to start
+              </button>
+            )}
             <ResultsDashboard
               results={results}
               loading={loading}
