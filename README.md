@@ -10,7 +10,7 @@ A PDF can contain text a person never sees, such as white text, microscopic font
 
 ## How it works
 
-You upload a PDF. The backend extracts everything an AI could read from it: page text, metadata (including custom fields and XMP), annotations and comments, bookmarks, filled-in form fields, attached text files, and text inside images via OCR, including images nested inside other drawings. It then runs four checks:
+You upload a PDF. The backend extracts everything an AI could read from it: page text, metadata (including custom fields and XMP), annotations and comments, bookmarks, filled-in form fields, attached text files, and text inside images via OCR, including images nested inside other drawings. It then runs up to four checks:
 
 | Check | What it looks for | Can be turned off |
 |---|---|---|
@@ -21,8 +21,8 @@ You upload a PDF. The backend extracts everything an AI could read from it: page
 
 The result is one of three verdicts:
 - **Injection detected:** at least one check flagged the file.
-- **No injection found:** every check passed.
-- **Inconclusive:** nothing was flagged, but part of the file couldn't be analysed: a check couldn't run, a section was too large, an attachment wasn't plain text, or an image couldn't be read. The scanner never reports a file as clean on the strength of the part it managed to read.
+- **No injection found:** every check that ran passed, including at least one of the two text checks.
+- **Inconclusive:** nothing was flagged, but the scan was incomplete: both text checks were turned off, a check couldn't run, a section was too large, an attachment wasn't plain text, or an image couldn't be read.
 
 The server stores nothing. Scan history lives only in your browser.
 
@@ -40,15 +40,20 @@ The benchmark in [`benchmark/`](benchmark) runs the scanner against generated PD
 
 **Known gaps:**
 - Rewording defeats fixed rules; that is what the optional AI check is for.
+- A rule can miss a phrase hyphenated across two lines.
+- Text written in invisible Unicode "tag" characters is not detected.
+- Text drawn by an annotation's appearance is not read.
+- JavaScript attached to a page opening or a bookmark is not reported.
 - The visual check doesn't yet catch near-white text, text the same colour as its background, text placed off the page, or text hidden behind a shape.
-- For the same reason, white text on a dark background can be flagged as hidden when it shares a line with ordinary text.
+- Horizontally squashed text is not flagged as tiny.
+- White text on a dark background can be flagged as hidden when it shares a line with ordinary text.
 - Metadata that isn't plain text, and XMP attached to individual pages or images, is not read yet.
 - Attachments are read only if they are plain text; any other attachment makes the result Inconclusive.
 
 ## Tech stack
 
 - **Frontend:** React, TypeScript, Vite. Deployed on Vercel.
-- **Backend:** Java 21, Spring Boot 3, Apache PDFBox for parsing, Tesseract for OCR. Deployed on Render with Docker.
+- **Backend:** Java 21, Spring Boot 4, Apache PDFBox for parsing, Tesseract for OCR. Deployed on Render with Docker.
 
 ## Run it locally
 
@@ -85,6 +90,8 @@ On Apple Silicon, Homebrew installs Tesseract where Java doesn't look, so OCR fa
 |---|---|---|
 | `GEMINI_API_KEY` | none | Turns on AI analysis |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model used for AI analysis |
+| `APP_SCAN_MAXCONCURRENT` | `2` | Scans processed at once; others wait |
+| `APP_SCAN_MAXWAIT` | `30s` | How long a waiting scan is held before a "busy" reply |
 | `TRUSTED_PROXY_COUNT` | `1` | Number of proxies in front of the server. Use `0` locally. |
 | `ALLOWED_ORIGINS` | localhost and the Vercel URL | Websites allowed to call the API |
 | `VITE_API_BASE_URL` | `http://localhost:8080/api` | Frontend's pointer to the backend |
@@ -92,6 +99,7 @@ On Apple Silicon, Homebrew installs Tesseract where Java doesn't look, so OCR fa
 **Limits:**
 - 10 MB and 50 pages per file
 - 10 scans per minute per IP address
+- 2 scans at a time across all users
 - Password-protected PDFs are rejected; remove the password first
 
 ## Tests
@@ -103,7 +111,14 @@ cd frontend && npm test
 
 GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) runs both test suites, a type check and a production build on every push and pull request.
 
-To rerun the benchmark, start the backend first, then:
+To rerun the benchmark, start the backend with a higher rate limit:
+
+```bash
+cd backend
+APP_SCAN_RATELIMITRPM=1000 ./mvnw spring-boot:run
+```
+
+Then, in another terminal:
 
 ```bash
 cd benchmark

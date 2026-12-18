@@ -2,9 +2,16 @@ package com.promptscanner.backend.controller;
 
 import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.service.ScanOrchestrationService;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.time.Duration;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 @RestController
 @RequestMapping("/api")
@@ -12,8 +19,23 @@ public class ScanController {
 
     private final ScanOrchestrationService scanOrchestrationService;
 
-    public ScanController(ScanOrchestrationService scanOrchestrationService) {
+    /**
+     * A scan holds the parsed document and its rendered pages in memory, so the
+     * number running at once has to be bounded or a burst exhausts the heap. The
+     * per-IP rate limit does not do that: it says nothing about many clients.
+     */
+    private final Semaphore scanSlots;
+    private final Duration maxWait;
+
+    public ScanController(ScanOrchestrationService scanOrchestrationService,
+                          @Value("${app.scan.max-concurrent:2}") int maxConcurrent,
+                          @Value("${app.scan.max-wait:30s}") Duration maxWait) {
+        if (maxConcurrent < 1) {
+            throw new IllegalArgumentException("app.scan.max-concurrent must be at least 1");
+        }
         this.scanOrchestrationService = scanOrchestrationService;
+        this.scanSlots = new Semaphore(maxConcurrent, true);
+        this.maxWait = maxWait;
     }
 
     @PostMapping("/scan")
@@ -21,7 +43,7 @@ public class ScanController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "useLLM", defaultValue = "false") boolean useLLM,
             @RequestParam(value = "useHeuristics", defaultValue = "true") boolean useHeuristics
-    ) {
+    ) throws InterruptedException {
         ScanResponse response = new ScanResponse();
 
         if (file.isEmpty()) {
@@ -38,6 +60,14 @@ public class ScanController {
             return ResponseEntity.badRequest().body(response);
         }
 
+        // Waiting is cheap: the upload is still on disk at this point.
+        if (!scanSlots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS)) {
+            response.setError("The scanner is busy. Please try again in a moment.");
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header(HttpHeaders.RETRY_AFTER, "10")
+                    .body(response);
+        }
+
         try {
             return ResponseEntity.ok(scanOrchestrationService.orchestrateScan(file, useLLM, useHeuristics));
         } catch (IllegalArgumentException e) {
@@ -45,6 +75,8 @@ public class ScanController {
             return ResponseEntity.badRequest().body(response);
         } catch (Exception e) {
             throw new RuntimeException("Failed to process the PDF file", e);
+        } finally {
+            scanSlots.release();
         }
     }
 }
