@@ -32,6 +32,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private static final Logger log = LoggerFactory.getLogger(HighlightingTextStripper.class);
 
     private final List<Pattern> highlightPatterns;
+    private final Map<Integer, List<RevealedGlyph>> revealedPerPage = new HashMap<>();
+    /** Each redrawn glyph costs operators against the preview's budget. */
+    private static final int MAX_REVEALED_PER_PAGE = 5_000;
     private final StringBuilder pageText = new StringBuilder();
     private final List<TextPosition> pageGlyphs = new ArrayList<>();
     private final List<Finding> visualObfuscationFindings = new ArrayList<>();
@@ -269,6 +272,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
                         truncate(trimmedText)));
 
                 addHighlight(computeBoundingBox(hiddenParts.stream().flatMap(List::stream).toList()));
+                hiddenParts.stream().flatMap(List::stream)
+                        .filter(invisible.or(transparent).or(white))
+                        .forEach(this::reveal);
             }
         }
 
@@ -360,6 +366,25 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 stretch.clear();
             }
         }
+    }
+
+    /**
+     * An unseen glyph (white, invisible or transparent) the preview redraws in
+     * black, so the reader can see what the highlight is covering. Positions are measured from the top left of the page,
+     * like the highlight rectangles.
+     */
+    record RevealedGlyph(float x, float baseline, float width, float size, String text) {}
+
+    private void reveal(TextPosition tp) {
+        List<RevealedGlyph> glyphs = revealedPerPage.computeIfAbsent(currentPageIndex, k -> new ArrayList<>());
+        if (glyphs.size() < MAX_REVEALED_PER_PAGE) {
+            glyphs.add(new RevealedGlyph(tp.getXDirAdj(), tp.getYDirAdj(), tp.getWidthDirAdj(),
+                    renderedSize(tp), tp.getUnicode()));
+        }
+    }
+
+    Map<Integer, List<RevealedGlyph>> getRevealedPerPage() {
+        return revealedPerPage;
     }
 
     /** One way of hiding a glyph, named for the report. */

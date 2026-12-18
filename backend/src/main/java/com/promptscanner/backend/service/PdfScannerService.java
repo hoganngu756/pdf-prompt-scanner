@@ -158,7 +158,8 @@ public class PdfScannerService {
                         + bounded(ocrText, MAX_SURFACE_TEXT_CHARS, "OCR text", limitations);
             }
 
-            PdfPreviewRenderer.Previews previews = previewRenderer.render(document, highlightsPerPage);
+            PdfPreviewRenderer.Previews previews = previewRenderer.render(document, highlightsPerPage,
+                    stripper.getRevealedPerPage());
 
             return new PdfData(extractedText, previews.imagesBase64(), visualFindings,
                     structure.findings(), previews.pageNumbers(), limitations);

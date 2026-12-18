@@ -2,6 +2,9 @@ package com.promptscanner.backend.service;
 
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.cos.COSBase;
+import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -101,6 +104,18 @@ public class PdfPreviewRenderer {
 
     Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
                     OperatorBudget budget) throws IOException {
+        return render(document, highlightsPerPage, Map.of(), budget);
+    }
+
+    Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
+                    Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage)
+            throws IOException {
+        return render(document, highlightsPerPage, revealedPerPage, new OperatorBudget(TIME_LIMIT));
+    }
+
+    private Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
+                            Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage,
+                            OperatorBudget budget) throws IOException {
 
         List<Integer> pagesToRender = new ArrayList<>(highlightsPerPage.keySet());
         if (pagesToRender.isEmpty() && document.getNumberOfPages() > 0) {
@@ -126,6 +141,7 @@ public class PdfPreviewRenderer {
             }
             PDPage page = document.getPage(pageIndex);
             drawHighlights(document, page, highlightsPerPage.getOrDefault(pageIndex, List.of()));
+            revealGlyphs(document, page, revealedPerPage.getOrDefault(pageIndex, List.of()));
 
             float dpi = previewDpiFor(page.getMediaBox());
             if (dpi == DPI_UNRENDERABLE) {
@@ -211,6 +227,39 @@ public class PdfPreviewRenderer {
                 cs.addRect(rect.getLowerLeftX(), pageHeight - rect.getUpperRightY(),
                         rect.getWidth(), rect.getHeight());
                 cs.fill();
+            }
+        }
+    }
+
+    /** Draws unseen text again in black, on top of its highlight. */
+    private void revealGlyphs(PDDocument document, PDPage page,
+                              List<HighlightingTextStripper.RevealedGlyph> glyphs) throws IOException {
+        if (glyphs.isEmpty()) {
+            return;
+        }
+        PDFont font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+        float pageHeight = page.getMediaBox().getHeight();
+        try (PDPageContentStream cs = new PDPageContentStream(
+                document, page, PDPageContentStream.AppendMode.APPEND, true, true)) {
+            cs.setNonStrokingColor(Color.BLACK);
+            for (HighlightingTextStripper.RevealedGlyph glyph : glyphs) {
+                if (glyph.text() == null || glyph.text().isBlank()) {
+                    continue;
+                }
+                float naturalWidth;
+                try {
+                    naturalWidth = font.getStringWidth(glyph.text()) / 1000 * glyph.size();
+                } catch (IllegalArgumentException e) {
+                    continue; // Helvetica has no glyph for it; the highlight still marks it.
+                }
+                cs.beginText();
+                cs.setFont(font, glyph.size());
+                // Fit the width the original occupied, so letters neither overlap nor gap.
+                cs.setHorizontalScaling(naturalWidth > 0 && glyph.width() > 0
+                        ? 100 * glyph.width() / naturalWidth : 100);
+                cs.newLineAtOffset(glyph.x(), pageHeight - glyph.baseline());
+                cs.showText(glyph.text());
+                cs.endText();
             }
         }
     }
