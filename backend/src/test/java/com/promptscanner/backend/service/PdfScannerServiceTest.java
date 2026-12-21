@@ -161,6 +161,20 @@ class PdfScannerServiceTest {
         }
     }
 
+    @Test
+    void usesOnlyADirectoryThatHoldsTheLanguageData(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws IOException {
+        java.nio.file.Path empty = java.nio.file.Files.createDirectory(dir.resolve("empty"));
+        java.nio.file.Path data = java.nio.file.Files.createDirectory(dir.resolve("data"));
+        java.nio.file.Files.createFile(data.resolve("eng.traineddata"));
+
+        // A wrong setting must not reach libtesseract, which crashes on it.
+        assertEquals(java.util.Optional.of(data.toString()),
+                PdfScannerService.findTessData(empty.toString(), List.of(data.toString())));
+        assertEquals(java.util.Optional.empty(),
+                PdfScannerService.findTessData(empty.toString(), List.of(empty.toString())));
+    }
+
     /** One page per entry, each carrying that many distinct images. */
     private static PDDocument documentWithImages(int... imagesPerPage) throws IOException {
         PDDocument doc = new PDDocument();

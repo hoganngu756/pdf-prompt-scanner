@@ -18,6 +18,7 @@ import jakarta.annotation.PostConstruct;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -80,20 +81,42 @@ public class PdfScannerService {
         this.previewRenderer = previewRenderer;
     }
 
+    /** Where Linux packages and Homebrew put the language data. */
+    private static final List<String> TESSDATA_DIRS = List.of(
+            "/usr/share/tesseract-ocr/5/tessdata",
+            "/usr/share/tesseract-ocr/4.00/tessdata",
+            "/usr/share/tessdata",
+            "/opt/homebrew/share/tessdata",
+            "/usr/local/share/tessdata");
+
+    /** The first directory that really holds the English data, the configured one first. */
+    static Optional<String> findTessData(String configured, List<String> fallbacks) {
+        List<String> candidates = new ArrayList<>();
+        if (configured != null && !configured.isBlank()) {
+            candidates.add(configured.trim());
+        }
+        candidates.addAll(fallbacks);
+        return candidates.stream()
+                .filter(dir -> new java.io.File(dir, "eng.traineddata").isFile())
+                .findFirst();
+    }
+
     @PostConstruct
     public void init() {
+        // Checked here because libtesseract does not fail cleanly without its
+        // data: it segfaults, which kills the server and no catch block can stop.
+        Optional<String> dataDir = findTessData(tessDataPath, TESSDATA_DIRS);
+        if (dataDir.isEmpty()) {
+            log.error("OCR is off: no eng.traineddata in '{}' or the usual directories.", tessDataPath);
+            ocrEngine = image -> {
+                throw new UnsatisfiedLinkError("Tesseract language data not found");
+            };
+            return;
+        }
+        log.info("OCR language data: {}", dataDir.get());
         tesseractThreadLocal = ThreadLocal.withInitial(() -> {
             Tesseract tesseract = new Tesseract();
-            if (tessDataPath != null && !tessDataPath.trim().isEmpty()) {
-                tesseract.setDatapath(tessDataPath);
-            } else {
-                // Fallback for local Mac development if not configured
-                if (new java.io.File("/opt/homebrew/share/tessdata").exists()) {
-                    tesseract.setDatapath("/opt/homebrew/share/tessdata");
-                } else if (new java.io.File("/usr/local/share/tessdata").exists()) {
-                    tesseract.setDatapath("/usr/local/share/tessdata");
-                }
-            }
+            tesseract.setDatapath(dataDir.get());
             return tesseract;
         });
         ocrEngine = image -> tesseractThreadLocal.get().doOCR(image);
