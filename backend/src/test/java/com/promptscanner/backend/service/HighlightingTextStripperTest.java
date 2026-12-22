@@ -222,6 +222,32 @@ class HighlightingTextStripperTest {
     }
 
     @Test
+    void flagsNearWhiteTextThatIsPureWhiteInEffectOnly() throws IOException {
+        // Hidden in practice, though not #FFFFFF: pale grey and pale yellow
+        assertHiddenSuffixFlagged(cs -> cs.setNonStrokingColor(0.95f, 0.95f, 0.95f), "white/near-white text");
+        assertHiddenSuffixFlagged(cs -> cs.setNonStrokingColor(0.92f, 0.92f, 0.92f), "white/near-white text");
+        assertHiddenSuffixFlagged(cs -> cs.setNonStrokingColor(1f, 1f, 0.85f), "white/near-white text");
+        assertHiddenSuffixFlagged(cs -> cs.setNonStrokingColor(0.98f, 0.96f, 0.96f), "white/near-white text");
+    }
+
+    @Test
+    void doesNotFlagLightGreyTextThatIsStillReadable() throws IOException {
+        // Watermarks and captions in light grey are ordinary
+        for (float grey : new float[] {0.8f, 0.7f, 0.5f}) {
+            try (PDDocument doc = documentWithHiddenSuffix(LONG_VISIBLE_LINE, " " + PAYLOAD,
+                    cs -> cs.setNonStrokingColor(grey, grey, grey))) {
+                assertTrue(findingsFor(doc).isEmpty(), "grey " + grey);
+            }
+        }
+    }
+
+    @Test
+    void measuresContrastAgainstWhite() {
+        assertEquals(1f, HighlightingTextStripper.contrastAgainstWhite(new float[] {1, 1, 1}), 0.001f);
+        assertEquals(21f, HighlightingTextStripper.contrastAgainstWhite(new float[] {0, 0, 0}), 0.001f);
+    }
+
+    @Test
     void flagsInvisibleModeTextAppendedToAVisibleLine() throws IOException {
         assertHiddenSuffixFlagged(INVISIBLE, "invisible text rendering mode");
     }

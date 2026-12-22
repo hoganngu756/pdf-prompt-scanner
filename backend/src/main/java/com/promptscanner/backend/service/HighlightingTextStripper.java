@@ -54,6 +54,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
     /** Text below this size is unreadable at normal zoom. */
     private static final float TINY_TEXT_PT = 3.0f;
     /**
+     * Text this close to white is treated as hidden on a white page. 1.25 is about
+     * #E6E6E6: text with less contrast than that cannot be read, while the
+     * lightest ordinary greys (#CCCCCC, ratio 1.6) stay unflagged.
+     */
+    private static final float MAX_CONTRAST_AGAINST_WHITE = 1.25f;
+    /**
      * Contiguous hidden characters needed to report a stretch inside an otherwise
      * visible line; shorter is a footnote marker or a stray glyph.
      */
@@ -405,7 +411,23 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     private boolean isWhite(TextPosition tp) {
         float[] rgb = characterColors.get(tp);
-        return rgb != null && rgb.length >= 3 && rgb[0] > 0.97f && rgb[1] > 0.97f && rgb[2] > 0.97f;
+        return rgb != null && rgb.length >= 3 && contrastAgainstWhite(rgb) < MAX_CONTRAST_AGAINST_WHITE;
+    }
+
+    /**
+     * WCAG contrast ratio of a colour against white, 1 (identical) to 21 (black).
+     * Pure white is only the obvious way to hide text on a white page: #F5F5F5 or
+     * a pale yellow is just as unreadable and was missed by a fixed cut-off at 0.97
+     * on each channel. Judging by contrast also covers coloured near-whites.
+     */
+    static float contrastAgainstWhite(float[] rgb) {
+        double luminance = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+        return (float) (1.05 / (luminance + 0.05));
+    }
+
+    private static double linear(float channel) {
+        double c = Math.max(0, Math.min(1, channel));
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
     }
 
     private static boolean isTiny(TextPosition tp) {
