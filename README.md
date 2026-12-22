@@ -119,5 +119,6 @@ Then, in another terminal:
 
 ```bash
 cd benchmark
+npm install                            # only needed to regenerate the PDFs
 CORPUS=holdout node run.mjs            # or: corpus, validation
 ```

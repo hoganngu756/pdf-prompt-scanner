@@ -1,0 +1,15 @@
+{
+  "name": "pdf-prompt-scanner-benchmark",
+  "private": true,
+  "type": "module",
+  "description": "Runs the scanner's HTTP API against generated PDFs. Only the generators need dependencies.",
+  "scripts": {
+    "run": "node run.mjs",
+    "generate:corpus": "node generate-corpus.mjs",
+    "generate:validation": "node generate-validation.mjs",
+    "generate:holdout": "node generate-holdout.mjs"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1"
+  }
+}
