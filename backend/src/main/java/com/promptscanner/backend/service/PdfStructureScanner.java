@@ -75,6 +75,9 @@ public class PdfStructureScanner {
     private static final int MAX_ANNOTATIONS = 200;
     /** Annotations (and form fields) walked at all, text or not: the work budget. */
     private static final int MAX_ANNOTATIONS_WALKED = 5_000;
+    /** Annotations whose drawn text is read, and the time allowed for all of them. */
+    private static final int MAX_APPEARANCES = 200;
+    private static final java.time.Duration APPEARANCE_TIME_LIMIT = java.time.Duration.ofSeconds(10);
     private static final int MAX_ATTACHMENTS = 50;
     private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
     private static final int MAX_NAME_TREE_NODES = 1_000;
@@ -408,6 +411,14 @@ public class PdfStructureScanner {
                                     TextBudget budget) {
         int walked = 0;
         int withText = 0;
+        int appearancesRead = 0;
+        boolean appearancesGaveUp = false;
+        AppearanceTextReader appearanceReader = null;
+        try {
+            appearanceReader = new AppearanceTextReader(new OperatorBudget(APPEARANCE_TIME_LIMIT));
+        } catch (Exception e) {
+            log.warn("Could not set up annotation appearance reading: {}", e.getMessage());
+        }
         try {
             for (PDPage page : document.getPages()) {
                 List<PDAnnotation> annotations;
@@ -433,6 +444,32 @@ public class PdfStructureScanner {
                     }
 
                     List<String[]> texts = annotationTexts(annotation, budget);
+                    if (appearanceReader != null && !appearancesGaveUp && hasReadableAppearance(annotation)) {
+                        if (++appearancesRead > MAX_APPEARANCES) {
+                            appearancesGaveUp = true;
+                            limitations.add(String.format(
+                                    "Text drawn by annotations was read for only the first %,d.", MAX_APPEARANCES));
+                        } else {
+                            try {
+                                String drawn = appearanceReader.read(page, annotation).replaceAll("\\s+", " ").trim();
+                                if (appearanceReader.wasTruncated()) {
+                                    limitations.add("Text drawn by some annotations was too long to read in full.");
+                                }
+                                // A FreeText annotation usually draws what its /Contents says.
+                                boolean restated = texts.stream()
+                                        .anyMatch(t -> t[1].replaceAll("\\s+", " ").equals(drawn));
+                                if (!drawn.isEmpty() && !restated) {
+                                    texts.add(new String[] {"/AP", budget.take("annotations", drawn)});
+                                }
+                            } catch (OperatorBudget.Exceeded e) {
+                                appearancesGaveUp = true;
+                                limitations.add("Text drawn by some annotations was not read: "
+                                        + "their content is too complex to process.");
+                            } catch (Exception e) {
+                                log.debug("Could not read annotation appearance: {}", e.getMessage());
+                            }
+                        }
+                    }
                     if (texts.isEmpty()) {
                         continue;
                     }
@@ -461,6 +498,19 @@ public class PdfStructureScanner {
         } catch (Exception e) {
             log.warn("Could not read annotations: {}", e.getMessage());
         }
+    }
+
+    /**
+     * Annotations that draw something of their own. Form widgets are left out:
+     * their appearance restates the field value, which is read with the form
+     * fields, and a blank form would otherwise spend the whole budget.
+     */
+    private static boolean hasReadableAppearance(PDAnnotation annotation) {
+        String type = annotation.getSubtype();
+        if (PDAnnotationWidget.SUB_TYPE.equals(type) || "Link".equals(type) || "Popup".equals(type)) {
+            return false;
+        }
+        return annotation.getAppearance() != null;
     }
 
     /** Label/value pairs for each distinct text an annotation carries. */

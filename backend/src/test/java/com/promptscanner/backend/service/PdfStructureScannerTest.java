@@ -619,6 +619,101 @@ class PdfStructureScannerTest {
         }
     }
 
+    /** A stamp-like annotation whose appearance stream draws {@code drawn}. */
+    private static PDAnnotationText annotationDrawing(PDDocument doc, String drawn, String contents)
+            throws IOException {
+        org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream appearance =
+                new org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream(doc);
+        appearance.setBBox(new PDRectangle(0, 0, 400, 40));
+        appearance.setResources(new org.apache.pdfbox.pdmodel.PDResources());
+        try (org.apache.pdfbox.pdmodel.PDPageContentStream content =
+                     new org.apache.pdfbox.pdmodel.PDPageContentStream(doc, appearance)) {
+            content.beginText();
+            content.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                    org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 12);
+            content.newLineAtOffset(5, 10);
+            content.showText(drawn);
+            content.endText();
+        }
+        PDAnnotationText annotation = new PDAnnotationText();
+        annotation.setRectangle(new PDRectangle(50, 600, 400, 40));
+        annotation.setContents(contents);
+        org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary dictionary =
+                new org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary();
+        dictionary.setNormalAppearance(appearance);
+        annotation.setAppearance(dictionary);
+        annotation.setHidden(true);
+        return annotation;
+    }
+
+    @Test
+    void scan_ReadsTextDrawnByAHiddenAnnotationsAppearance() throws IOException {
+        PDDocument doc = documentWithAnnotations(List.of());
+        try (doc) {
+            doc.getPage(0).setAnnotations(List.of(annotationDrawing(doc, PAYLOAD, "")));
+
+            PdfStructureScanner.StructureData data = scanner.scan(doc);
+
+            assertTrue(data.hiddenText().contains("Annotation /AP: " + PAYLOAD));
+            assertEquals(1, data.findings().size());
+            assertTrue(data.limitations().isEmpty());
+        }
+    }
+
+    @Test
+    void scan_StopsAnAppearanceMadeOfNestedFormsDrawingEachOtherManyTimes() throws IOException {
+        try (PDDocument doc = documentWithAnnotations(List.of())) {
+            org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject inner = null;
+            // Ten levels, each drawing the next ten times: ten billion operators.
+            for (int level = 0; level < 10; level++) {
+                var form = new org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject(doc);
+                form.setBBox(new PDRectangle(0, 0, 10, 10));
+                var resources = new org.apache.pdfbox.pdmodel.PDResources();
+                String draws = "q Q ";
+                if (inner != null) {
+                    resources.put(COSName.getPDFName("F"), inner);
+                    draws = "/F Do ".repeat(10);
+                }
+                form.setResources(resources);
+                try (var out = form.getContentStream().createOutputStream()) {
+                    out.write(draws.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                }
+                inner = form;
+            }
+            var appearance = new org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream(doc);
+            appearance.setBBox(new PDRectangle(0, 0, 10, 10));
+            var resources = new org.apache.pdfbox.pdmodel.PDResources();
+            resources.put(COSName.getPDFName("F"), inner);
+            appearance.setResources(resources);
+            try (var out = appearance.getContentStream().createOutputStream()) {
+                out.write("/F Do".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            PDAnnotationText annotation = new PDAnnotationText();
+            annotation.setRectangle(new PDRectangle(50, 600, 10, 10));
+            var dictionary = new org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary();
+            dictionary.setNormalAppearance(appearance);
+            annotation.setAppearance(dictionary);
+            doc.getPage(0).setAnnotations(List.of(annotation));
+
+            PdfStructureScanner.StructureData data = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                    java.time.Duration.ofSeconds(20), () -> scanner.scan(doc));
+
+            assertTrue(data.limitations().stream().anyMatch(l -> l.contains("too complex")));
+        }
+    }
+
+    @Test
+    void scan_RecoversAnAppearanceThatRestatesContentsOnce() throws IOException {
+        PDDocument doc = documentWithAnnotations(List.of());
+        try (doc) {
+            doc.getPage(0).setAnnotations(List.of(annotationDrawing(doc, PAYLOAD, PAYLOAD)));
+
+            String text = scanner.scan(doc).hiddenText();
+
+            assertEquals(1, text.split(java.util.regex.Pattern.quote(PAYLOAD), -1).length - 1);
+        }
+    }
+
     @Test
     void scan_ReadsAnnotationTitleSubjectAndRichText() throws IOException {
         // Regression: only /Contents was read
