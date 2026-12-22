@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -52,6 +53,24 @@ class ScanOrchestrationServiceTest {
 
     private void extracting(String text, List<String> limitations) {
         extracted = new PdfScannerService.PdfData(text, List.of(), List.of(), List.of(), List.of(), limitations, List.of());
+    }
+
+    @Test
+    void saysWhenTheDocumentIsDoneWithBeforeTheAiLayerRuns() throws Exception {
+        extracting("text", List.of());
+        List<String> order = new ArrayList<>();
+        ScanOrchestrationService ordered = new ScanOrchestrationService(pdfScanner, heuristics,
+                new LlmScannerService(null, null) {
+                    @Override
+                    public ScanResponse.LlmResult scan(String text) {
+                        order.add("ai");
+                        return ScanResponse.LlmResult.unavailable("off");
+                    }
+                });
+
+        ordered.orchestrateScan(file, true, true, () -> order.add("released"));
+
+        assertEquals(List.of("released", "ai"), order);
     }
 
     @Test

@@ -12,6 +12,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.time.Duration;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @RestController
 @RequestMapping("/api")
@@ -68,15 +69,25 @@ public class ScanController {
                     .body(response);
         }
 
+        // The slot protects memory, and the parsed document is gone once extraction
+        // ends. Holding it through the AI call (up to a minute) would let a few slow
+        // answers block every other scan, so it is given back at that point.
+        AtomicBoolean slotHeld = new AtomicBoolean(true);
+        Runnable releaseSlot = () -> {
+            if (slotHeld.getAndSet(false)) {
+                scanSlots.release();
+            }
+        };
         try {
-            return ResponseEntity.ok(scanOrchestrationService.orchestrateScan(file, useLLM, useHeuristics));
+            return ResponseEntity.ok(
+                    scanOrchestrationService.orchestrateScan(file, useLLM, useHeuristics, releaseSlot));
         } catch (IllegalArgumentException e) {
             response.setError(e.getMessage());
             return ResponseEntity.badRequest().body(response);
         } catch (Exception e) {
             throw new RuntimeException("Failed to process the PDF file", e);
         } finally {
-            scanSlots.release();
+            releaseSlot.run();
         }
     }
 }

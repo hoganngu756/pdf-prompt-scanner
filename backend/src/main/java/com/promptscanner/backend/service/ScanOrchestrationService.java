@@ -40,12 +40,26 @@ public class ScanOrchestrationService {
 
     public ScanResponse orchestrateScan(MultipartFile file, boolean useLLM, boolean useHeuristics)
             throws IOException {
+        return orchestrateScan(file, useLLM, useHeuristics, () -> {});
+    }
+
+    /**
+     * @param documentReleased called once the PDF has been read and its pages
+     *                         rendered, before the text is sent for analysis.
+     *                         What is left is text and images already in the
+     *                         response, so a caller bounding memory use can free
+     *                         its place then instead of holding it while the AI
+     *                         layer answers.
+     */
+    public ScanResponse orchestrateScan(MultipartFile file, boolean useLLM, boolean useHeuristics,
+                                        Runnable documentReleased) throws IOException {
         ScanResponse response = new ScanResponse();
         String fileName = file.getOriginalFilename();
         log.info("Orchestrating scan for file: {} | Size: {} bytes", fileName, file.getSize());
 
         PdfScannerService.PdfData pdfData = pdfScannerService.processPdf(
                 file, useHeuristics ? heuristicScannerService.patterns() : List.of());
+        documentReleased.run();
 
         // Tag characters are taken out of the text and what they spell is put at
         // the front, so both text checks read it, within the AI layer's input cap.
