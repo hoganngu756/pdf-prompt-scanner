@@ -109,6 +109,55 @@ class PdfStructureScannerTest {
     }
 
     @Test
+    void scan_FlagsJavaScriptRunWhenAPageIsOpened() throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            COSDictionary triggers = new COSDictionary();
+            triggers.setItem(COSName.getPDFName("O"), action("JavaScript"));
+            page.getCOSObject().setItem(COSName.AA, triggers);
+
+            assertTrue(scanner.scan(doc).findings().stream()
+                    .anyMatch(f -> f.description().contains("Page runs embedded JavaScript automatically")));
+        }
+    }
+
+    @Test
+    void scan_FlagsJavaScriptRunByABookmark() throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            doc.addPage(new PDPage());
+            PDDocumentOutline outline = new PDDocumentOutline();
+            doc.getDocumentCatalog().setDocumentOutline(outline);
+            PDOutlineItem item = new PDOutlineItem();
+            item.setTitle("Chapter 1");
+            item.getCOSObject().setItem(COSName.A, action("JavaScript"));
+            outline.addLast(item);
+
+            assertTrue(scanner.scan(doc).findings().stream()
+                    .anyMatch(f -> f.description().contains("Bookmark runs embedded JavaScript when clicked")));
+        }
+    }
+
+    @Test
+    void scan_DoesNotFlagPageTriggersAndBookmarksThatOnlyNavigate() throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            COSDictionary triggers = new COSDictionary();
+            triggers.setItem(COSName.getPDFName("O"), action("GoTo"));
+            page.getCOSObject().setItem(COSName.AA, triggers);
+            PDDocumentOutline outline = new PDDocumentOutline();
+            doc.getDocumentCatalog().setDocumentOutline(outline);
+            PDOutlineItem item = new PDOutlineItem();
+            item.setTitle("Chapter 1");
+            item.getCOSObject().setItem(COSName.A, action("GoTo"));
+            outline.addLast(item);
+
+            assertTrue(scanner.scan(doc).findings().isEmpty());
+        }
+    }
+
+    @Test
     void scan_DoesNotFlagAnOpenActionThatJustOpensAtAPage() throws IOException {
         // Regression: any /OpenAction was flagged, but most just set the opening
         // page and zoom -- either as a destination array or a GoTo action

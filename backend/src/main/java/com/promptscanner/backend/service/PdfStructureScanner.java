@@ -134,6 +134,7 @@ public class PdfStructureScanner {
         collectMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
         collectXmpMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
         collectActiveContent(document, findings);
+        collectPageActions(document, findings);
         List<PDComplexFileSpecification> annotationAttachments = new ArrayList<>();
         collectAnnotations(document, recovered, findings, annotationAttachments, limitations, budget);
         collectOutline(document, recovered, findings, limitations, budget);
@@ -391,6 +392,31 @@ public class PdfStructureScanner {
             // text, and those are recovered in collectFormFieldValues instead.
         } catch (Exception e) {
             log.warn("Could not inspect document catalog: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Reports code run by a page's /AA triggers (when the page is opened or
+     * closed). They run without the reader acting, like the document-level ones.
+     */
+    private void collectPageActions(PDDocument document, List<Finding> findings) {
+        Set<String> reported = new HashSet<>();
+        try {
+            for (PDPage page : document.getPages()) {
+                if (page.getCOSObject().getDictionaryObject(COSName.AA) instanceof COSDictionary additional) {
+                    for (COSBase trigger : additional.getValues()) {
+                        for (COSDictionary action : actionChain(trigger)) {
+                            String effect = CODE_ACTIONS.get(action.getNameAsString(COSName.S));
+                            if (effect != null && reported.add(effect)) {
+                                findings.add(Finding.of("Page " + effect
+                                        + " automatically when opened or closed, without the reader acting."));
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Could not inspect page actions: {}", e.getMessage());
         }
     }
 
@@ -901,6 +927,7 @@ public class PdfStructureScanner {
                 pending.push(outline.getFirstChild());
             }
             int seen = 0;
+            Set<String> reportedActions = new HashSet<>();
             while (!pending.isEmpty()) {
                 PDOutlineItem item = pending.pop();
                 if (!visited.add(item.getCOSObject())) {
@@ -918,6 +945,13 @@ public class PdfStructureScanner {
                 }
                 if (item.getFirstChild() != null) {
                     pending.push(item.getFirstChild());
+                }
+
+                for (COSDictionary action : actionChain(item.getCOSObject().getDictionaryObject(COSName.A))) {
+                    String effect = CODE_ACTIONS.get(action.getNameAsString(COSName.S));
+                    if (effect != null && reportedActions.add(effect)) {
+                        findings.add(Finding.of("Bookmark " + effect + " when clicked."));
+                    }
                 }
 
                 String title = item.getTitle();

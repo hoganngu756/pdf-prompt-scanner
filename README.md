@@ -41,7 +41,6 @@ The benchmark in [`benchmark/`](benchmark) runs the scanner against generated PD
 **Known gaps:**
 - Rewording defeats fixed rules; that is what the optional AI check is for.
 - A rule can miss a phrase hyphenated across two lines.
-- JavaScript attached to a page opening or a bookmark is not reported.
 - The visual check doesn't yet catch near-white text, text the same colour as its background, text placed off the page, or text hidden behind a shape.
 - Horizontally squashed text is not flagged as tiny.
 - White text on a dark background can be flagged as hidden when it shares a line with ordinary text.
