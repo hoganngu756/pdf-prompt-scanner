@@ -17,9 +17,15 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param location    where it was found (a metadata key, a page, a field name).
  *                    Frequently recovered from the document, so treat as untrusted.
  * @param quote       the recovered text itself. Untrusted.
+ * @param match       the part of {@code quote} that set the finding off, for
+ *                    the client to mark. Untrusted.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record Finding(String description, String location, String quote) {
+public record Finding(String description, String location, String quote, String match) {
+
+    public Finding(String description, String location, String quote) {
+        this(description, location, quote, null);
+    }
 
     public static Finding of(String description) {
         return new Finding(description, null, null);

@@ -197,6 +197,35 @@ class PdfScannerServiceTest {
     }
 
     @Test
+    void splitsTheTextByWhereItCameFrom() throws IOException {
+        ReflectionTestUtils.setField(service, "maxPages", 50);
+        ocrWith(image -> "text in a picture");
+        try (PDDocument doc = documentWithImages(0, 1); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            String[] words = {"first page words", "second page words"};
+            for (int i = 0; i < 2; i++) {
+                try (PDPageContentStream cs = new PDPageContentStream(doc, doc.getPage(i),
+                        PDPageContentStream.AppendMode.APPEND, false)) {
+                    cs.beginText();
+                    cs.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                            org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 12);
+                    cs.newLineAtOffset(72, 700);
+                    cs.showText(words[i]);
+                    cs.endText();
+                }
+            }
+            doc.getDocumentInformation().setTitle("A title");
+            doc.save(out);
+            PdfScannerService.PdfData data = service.processPdf(
+                    new MockMultipartFile("file", "x.pdf", "application/pdf", out.toByteArray()), List.of());
+
+            List<String> places = data.textSections().stream()
+                    .map(s -> s.location() + ": " + s.text().strip()).toList();
+            assertEquals(List.of("Page 1: first page words", "Page 2: second page words",
+                    "Metadata field \"Title\": Title: A title", "Image on page 2: text in a picture"), places);
+        }
+    }
+
+    @Test
     void ocrOfEveryImageReportsNoLimitation() throws IOException {
         ocrWith(image -> "image text");
         try (PDDocument doc = documentWithImages(1, 1)) {

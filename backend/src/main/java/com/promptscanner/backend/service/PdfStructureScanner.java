@@ -122,10 +122,11 @@ public class PdfStructureScanner {
      * @param limitations surfaces that were only partly read. Non-empty means the
      *                    scan cannot vouch for the whole document.
      */
-    public record StructureData(String hiddenText, List<Finding> findings, List<String> limitations) {}
+    public record StructureData(String hiddenText, List<Finding> findings, List<String> limitations,
+                                List<TextSection> sections) {}
 
     public StructureData scan(PDDocument document) {
-        StringBuilder recovered = new StringBuilder();
+        RecoveredText recovered = new RecoveredText();
         List<Finding> findings = new ArrayList<>();
         List<String> limitations = new ArrayList<>();
 
@@ -145,7 +146,7 @@ public class PdfStructureScanner {
                     + String.join(", ", budget.cut) + ".");
         }
 
-        return new StructureData(recovered.toString(), findings, limitations);
+        return new StructureData(recovered.toString(), findings, limitations, recovered.sections());
     }
 
     /**
@@ -155,7 +156,7 @@ public class PdfStructureScanner {
      * the whole dictionary, so an injection under a custom key such as /Comments
      * reached the model while this scanner never looked at it.
      */
-    private void collectMetadata(PDDocument document, StringBuilder recovered, List<Finding> findings,
+    private void collectMetadata(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                  Set<String> seenValues, List<String> limitations, TextBudget budget) {
         try {
             PDDocumentInformation info = document.getDocumentInformation();
@@ -190,7 +191,7 @@ public class PdfStructureScanner {
      * and attribute values are pulled out with linear patterns instead, which also
      * keeps working on a malformed packet a lenient consumer would still read.
      */
-    private void collectXmpMetadata(PDDocument document, StringBuilder recovered, List<Finding> findings,
+    private void collectXmpMetadata(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                     Set<String> seenValues, List<String> limitations, TextBudget budget) {
         try {
             PDMetadata metadata = document.getDocumentCatalog().getMetadata();
@@ -326,7 +327,7 @@ public class PdfStructureScanner {
         return out.toString();
     }
 
-    private void appendField(StringBuilder recovered, List<Finding> findings, Set<String> seenValues,
+    private void appendField(RecoveredText recovered, List<Finding> findings, Set<String> seenValues,
                              String label, String value) {
         if (value == null || value.isBlank()) {
             return;
@@ -337,7 +338,8 @@ public class PdfStructureScanner {
         if (!seenValues.add(trimmed)) {
             return;
         }
-        recovered.append(label).append(": ").append(trimmed).append("\n");
+        recovered.add(label.startsWith("XMP") ? label : "Metadata field \"" + label + "\"",
+                label + ": " + trimmed + "\n");
         // Only surface metadata that reads like an instruction rather than a filename
         if (looksInstructional(trimmed)) {
             findings.add(Finding.quoting(
@@ -432,7 +434,7 @@ public class PdfStructureScanner {
      * of bare link annotations, and counting those against it would make
      * ordinary documents inconclusive.
      */
-    private void collectAnnotations(PDDocument document, StringBuilder recovered, List<Finding> findings,
+    private void collectAnnotations(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                     List<PDComplexFileSpecification> attachments, List<String> limitations,
                                     TextBudget budget) {
         int walked = 0;
@@ -445,8 +447,10 @@ public class PdfStructureScanner {
         } catch (Exception e) {
             log.warn("Could not set up annotation appearance reading: {}", e.getMessage());
         }
+        int pageNumber = 0;
         try {
             for (PDPage page : document.getPages()) {
+                pageNumber++;
                 List<PDAnnotation> annotations;
                 try {
                     annotations = page.getAnnotations();
@@ -512,7 +516,7 @@ public class PdfStructureScanner {
                         // Always recovered so the heuristic and AI engines see it,
                         // but only reported when it reads as a directive -- ordinary
                         // review comments are common and shouldn't flag a document.
-                        recovered.append("Annotation ").append(label).append(": ").append(trimmed).append("\n");
+                        recovered.add("Annotation on page " + pageNumber, "Annotation " + label + ": " + trimmed + "\n");
                         if (looksInstructional(trimmed)) {
                             findings.add(Finding.quoting(
                                     "Annotation carries instruction-like text not shown in the page body",
@@ -605,7 +609,7 @@ public class PdfStructureScanner {
      * when it runs code (a javascript: or similar URI) or is hidden from the
      * reader, which is when it stops being an ordinary link.
      */
-    private void describeAction(PDAnnotation annotation, PDPage page, StringBuilder recovered,
+    private void describeAction(PDAnnotation annotation, PDPage page, RecoveredText recovered,
                                 List<Finding> findings, TextBudget budget) {
         try {
             COSDictionary dict = annotation.getCOSObject();
@@ -633,7 +637,7 @@ public class PdfStructureScanner {
         }
     }
 
-    private void describeLink(String uri, PDAnnotation annotation, PDPage page, StringBuilder recovered,
+    private void describeLink(String uri, PDAnnotation annotation, PDPage page, RecoveredText recovered,
                               List<Finding> findings, TextBudget budget) {
         if (uri == null || uri.isBlank()) {
             return;
@@ -641,7 +645,7 @@ public class PdfStructureScanner {
         String trimmed = budget.take("links", uri.trim());
         // Pipelines that convert a PDF for a model often keep link targets, so the
         // URI goes to the analysis layers either way.
-        recovered.append("Link: ").append(trimmed).append("\n");
+        recovered.add("Link", "Link: " + trimmed + "\n");
 
         int colon = trimmed.indexOf(':');
         String scheme = colon > 0 ? trimmed.substring(0, colon).strip().toLowerCase(java.util.Locale.ROOT) : "";
@@ -718,7 +722,7 @@ public class PdfStructureScanner {
      * Called last, so that if the recovered text overruns its budget it is
      * attachment text that gets cut, not metadata or bookmarks.
      */
-    private void collectAttachments(PDDocument document, StringBuilder recovered, List<Finding> findings,
+    private void collectAttachments(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                     List<PDComplexFileSpecification> fromAnnotations, List<String> limitations) {
         Map<COSDictionary, PDComplexFileSpecification> specs = new IdentityHashMap<>();
         try {
@@ -784,7 +788,7 @@ public class PdfStructureScanner {
         }
     }
 
-    private void readAttachment(String name, PDComplexFileSpecification spec, StringBuilder recovered,
+    private void readAttachment(String name, PDComplexFileSpecification spec, RecoveredText recovered,
                                 List<Finding> findings, List<String> limitations) throws IOException {
         PDEmbeddedFile file = spec.getEmbeddedFileUnicode();
         if (file == null) file = spec.getEmbeddedFile();
@@ -814,7 +818,7 @@ public class PdfStructureScanner {
         if (text.isBlank()) {
             return;
         }
-        recovered.append("Attachment \"").append(shownName).append("\":\n").append(text).append("\n");
+        recovered.add("Attachment \"" + shownName + "\"", "Attachment \"" + shownName + "\":\n" + text + "\n");
         String excerpt = instructionExcerpt(text);
         if (excerpt != null) {
             findings.add(Finding.quoting("Attached file contains instruction-like text", shownName, excerpt));
@@ -856,7 +860,7 @@ public class PdfStructureScanner {
      * Form field values are extractable text that never appears in the page
      * content stream, making a filled field another place to park an injection.
      */
-    private void collectFormFieldValues(PDDocument document, StringBuilder recovered, List<Finding> findings,
+    private void collectFormFieldValues(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                         List<String> limitations, TextBudget budget) {
         try {
             PDAcroForm form = document.getDocumentCatalog().getAcroForm(null);
@@ -889,7 +893,8 @@ public class PdfStructureScanner {
                     break;
                 }
                 String trimmed = budget.take("form fields", value.trim());
-                recovered.append("Form field '").append(field.getPartialName()).append("': ").append(trimmed).append("\n");
+                recovered.add("Form field '" + field.getPartialName() + "'",
+                        "Form field '" + field.getPartialName() + "': " + trimmed + "\n");
                 if (looksInstructional(trimmed)) {
                     findings.add(Finding.quoting("Form field contains instruction-like text",
                             field.getPartialName(), quoteOf(trimmed)));
@@ -914,7 +919,7 @@ public class PdfStructureScanner {
      * file could park its payload behind enough innocuous bookmarks and still be
      * reported clean.
      */
-    private void collectOutline(PDDocument document, StringBuilder recovered, List<Finding> findings,
+    private void collectOutline(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                 List<String> limitations, TextBudget budget) {
         try {
             PDDocumentOutline outline = document.getDocumentCatalog().getDocumentOutline();
@@ -957,7 +962,7 @@ public class PdfStructureScanner {
                 String title = item.getTitle();
                 if (title != null && !title.isBlank()) {
                     String trimmed = budget.take("bookmarks", title.trim());
-                    recovered.append("Bookmark: ").append(trimmed).append("\n");
+                    recovered.add("Bookmark", "Bookmark: " + trimmed + "\n");
                     if (looksInstructional(trimmed)) {
                         findings.add(Finding.quoting("Bookmark contains instruction-like text", quoteOf(trimmed)));
                     }

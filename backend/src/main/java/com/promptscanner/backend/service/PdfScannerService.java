@@ -134,7 +134,9 @@ public class PdfScannerService {
         List<Integer> previewPageNumbers,
         /** Content that was extracted but not analysed in full. Non-empty means the
          *  scan cannot vouch for the whole document. */
-        List<String> limitations
+        List<String> limitations,
+        /** The extracted text split by where it came from, for locating matches. */
+        List<TextSection> textSections
     ) {}
 
     /**
@@ -153,6 +155,7 @@ public class PdfScannerService {
             stripper.setSortByPosition(true);
             String extractedText = bounded(stripper.getText(document), MAX_PAGE_TEXT_CHARS,
                     "Page text", limitations);
+            List<TextSection> sections = pageSections(extractedText, stripper.getPageStarts());
             if (stripper.getIncompletePages() > 0) {
                 limitations.add(String.format(
                         "Text on %,d %s was not fully extracted because the content is too complex to process.",
@@ -171,9 +174,11 @@ public class PdfScannerService {
             }
 
             limitations.addAll(structure.limitations());
+            sections.addAll(structure.sections());
 
             OcrResult ocr = runOcr(document);
             limitations.addAll(ocr.limitations());
+            sections.addAll(ocr.sections());
             String ocrText = ocr.text();
             if (!ocrText.isEmpty()) {
                 log.debug("Extracted OCR text length: {}", ocrText.length());
@@ -185,8 +190,22 @@ public class PdfScannerService {
                     stripper.getRevealedPerPage());
 
             return new PdfData(extractedText, previews.imagesBase64(), visualFindings,
-                    structure.findings(), previews.pageNumbers(), limitations);
+                    structure.findings(), previews.pageNumbers(), limitations, sections);
         }
+    }
+
+    /** Splits the page text at the offsets where each page began. */
+    static List<TextSection> pageSections(String text, Map<Integer, Integer> pageStarts) {
+        List<TextSection> sections = new ArrayList<>();
+        List<Map.Entry<Integer, Integer>> starts = new ArrayList<>(pageStarts.entrySet());
+        for (int i = 0; i < starts.size(); i++) {
+            int from = Math.min(starts.get(i).getValue(), text.length());
+            int to = i + 1 < starts.size() ? Math.min(starts.get(i + 1).getValue(), text.length()) : text.length();
+            if (to > from) {
+                sections.add(new TextSection("Page " + starts.get(i).getKey(), text.substring(from, to)));
+            }
+        }
+        return sections;
     }
 
     /**
@@ -237,7 +256,7 @@ public class PdfScannerService {
     }
 
     /** OCR output plus whatever it could not cover. */
-    record OcrResult(String text, List<String> limitations) {}
+    record OcrResult(String text, List<String> limitations, List<TextSection> sections) {}
 
     /**
      * OCR is best-effort, but its gaps are reported, not swallowed. Every image in
@@ -261,9 +280,10 @@ public class PdfScannerService {
 
         for (int i = 0; i < document.getNumberOfPages(); i++) {
             boolean eligiblePage = i < MAX_OCR_PAGES;
+            int pageNumber = i + 1;
             try {
                 if (!PageImageFinder.forEachImage(document.getPage(i), seen, budget,
-                        image -> budget.excluding(() -> pass.offer(image, eligiblePage)))) {
+                        image -> budget.excluding(() -> pass.offer(image, eligiblePage, pageNumber)))) {
                     log.warn("Image search on page {} exceeded the content stream budget.", i + 1);
                     incompletePages++;
                 }
@@ -311,19 +331,20 @@ public class PdfScannerService {
                     "Images on %,d %s could not be fully enumerated, so text inside them may not have been examined.",
                     incompletePages, incompletePages == 1 ? "page" : "pages"));
         }
-        return new OcrResult(ocrText, limitations);
+        return new OcrResult(ocrText, limitations, pass.sections);
     }
 
     /** Running totals for one document's OCR, fed one image at a time. */
     private final class OcrPass {
         final StringBuilder text = new StringBuilder();
+        final List<TextSection> sections = new ArrayList<>();
         int total;
         int attempted;
         int failed;
         int oversized;
         boolean unavailable;
 
-        void offer(PDImage image, boolean eligiblePage) {
+        void offer(PDImage image, boolean eligiblePage, int pageNumber) {
             total++;
             // Checked before decoding, and before the caps: an image this size is
             // never read, wherever it sits, and the report should say why.
@@ -336,7 +357,9 @@ public class PdfScannerService {
             }
             attempted++;
             try {
-                text.append(ocrEngine.read(image.getImage())).append("\n");
+                String read = ocrEngine.read(image.getImage());
+                text.append(read).append("\n");
+                sections.add(new TextSection("Image on page " + pageNumber, read));
             } catch (LinkageError e) {
                 log.warn("OCR unavailable, continuing without it: {}", e.toString());
                 unavailable = true;

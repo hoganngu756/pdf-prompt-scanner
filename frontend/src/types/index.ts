@@ -7,6 +7,8 @@ export interface Finding {
   description: string;
   location?: string;
   quote?: string;
+  /** The part of quote that set the finding off. */
+  match?: string;
 }
 
 export interface HeuristicRule {

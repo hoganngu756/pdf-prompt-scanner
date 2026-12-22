@@ -33,7 +33,7 @@ class ScanOrchestrationServiceTest {
         }
 
         @Override
-        public ScanResponse.HeuristicResult scan(String text) {
+        public ScanResponse.HeuristicResult scan(String text, List<TextSection> sections) {
             return new ScanResponse.HeuristicResult(true, List.of(), 10);
         }
     };
@@ -51,7 +51,7 @@ class ScanOrchestrationServiceTest {
             new MockMultipartFile("file", "x.pdf", "application/pdf", new byte[]{1});
 
     private void extracting(String text, List<String> limitations) {
-        extracted = new PdfScannerService.PdfData(text, List.of(), List.of(), List.of(), List.of(), limitations);
+        extracted = new PdfScannerService.PdfData(text, List.of(), List.of(), List.of(), List.of(), limitations, List.of());
     }
 
     @Test

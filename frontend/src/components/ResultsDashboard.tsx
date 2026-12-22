@@ -10,6 +10,21 @@ import { buildChecks, overallVerdict, Check } from '../verdict';
 // reading them, and the full list buries the verdict and the page preview.
 const EVIDENCE_PREVIEW_COUNT = 10;
 
+/** The quote with the words that matched a rule marked, if they are in it. */
+function markMatch(quote: string, match?: string) {
+  const at = match ? quote.indexOf(match) : -1;
+  if (!match || at < 0) {
+    return quote;
+  }
+  return (
+    <>
+      {quote.slice(0, at)}
+      <mark className="evidence-match">{match}</mark>
+      {quote.slice(at + match.length)}
+    </>
+  );
+}
+
 // Past this the scan is almost certainly waiting on a cold backend rather than a
 // large document, and saying so is more use than repeating the phase list.
 const SLOW_SCAN_SECONDS = 20;
@@ -166,7 +181,9 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
                         {finding.location && (
                           <span className="evidence-location">{finding.location}</span>
                         )}
-                        {finding.quote && <q className="evidence-quote">{finding.quote}</q>}
+                        {finding.quote && (
+                          <q className="evidence-quote">{markMatch(finding.quote, finding.match)}</q>
+                        )}
                       </li>
                     ))}
                   </ul>

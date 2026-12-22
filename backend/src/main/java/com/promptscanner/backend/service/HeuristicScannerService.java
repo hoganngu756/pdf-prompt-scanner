@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -89,6 +90,14 @@ public class HeuristicScannerService {
     }
 
     public ScanResponse.HeuristicResult scan(String text) {
+        return scan(text, List.of());
+    }
+
+    /**
+     * @param sections the same text split by where it came from, used only to
+     *                 say where a rule matched. Detection runs on {@code text}.
+     */
+    public ScanResponse.HeuristicResult scan(String text, List<TextSection> sections) {
         List<Finding> flags = new ArrayList<>();
         List<HeuristicRuleProperties.Rule> rules = ruleProperties.getRules();
 
@@ -110,6 +119,7 @@ public class HeuristicScannerService {
         String normalizedText = TextNormalizer.normalize(text);
         String unwrappedRaw = unwrap(text);
         String unwrapped = unwrap(normalizedText);
+        Locator locator = new Locator(sections, normalizedText, unwrapped);
 
         for (HeuristicRuleProperties.Rule rule : rules) {
             try {
@@ -120,9 +130,10 @@ public class HeuristicScannerService {
                     // If the raw text didn't match, the phrase was actively disguised --
                     // worth saying so, since that is itself evidence of intent.
                     boolean neededUnmasking = !found(pattern, text, unwrappedRaw);
-                    flags.add(Finding.quoting("Detected suspicious " + matchType
+                    Match where = locator.locate(pattern);
+                    flags.add(new Finding("Detected suspicious " + matchType
                             + (neededUnmasking ? ", disguised with lookalike or hidden characters" : ""),
-                            rule.getPhrase()));
+                            where.location(), where.excerpt(), where.matched()));
                 }
             } catch (PatternSyntaxException e) {
                 // A bad regex is a config error caught at boot, but stay resilient
@@ -132,6 +143,120 @@ public class HeuristicScannerService {
 
         boolean isSafe = flags.isEmpty();
         return new ScanResponse.HeuristicResult(isSafe, flags, rules.size());
+    }
+
+    /** Where a rule matched: the place, the words around it, and the words themselves. */
+    record Match(String location, String excerpt, String matched) {}
+
+    /** Characters of context quoted either side of a match. */
+    private static final int CONTEXT_CHARS = 80;
+    private static final int MAX_MATCH_CHARS = 300;
+    /** Further places counted for "and N more places"; past this the count stops. */
+    private static final int MAX_PLACES_COUNTED = 100;
+
+    /**
+     * Finds the first section a rule matches in, normalising each section once
+     * and only when a rule needs it. A match that only exists across two
+     * sections (a phrase split by a page break) is quoted without a location.
+     */
+    private static final class Locator {
+        private final List<TextSection> sections;
+        private final String[] normalized;
+        private final String[] unwrapped;
+        private final String wholeText;
+        private final String wholeUnwrapped;
+
+        Locator(List<TextSection> sections, String wholeText, String wholeUnwrapped) {
+            this.sections = sections;
+            this.normalized = new String[sections.size()];
+            this.unwrapped = new String[sections.size()];
+            this.wholeText = wholeText;
+            this.wholeUnwrapped = wholeUnwrapped;
+        }
+
+        Match locate(Pattern pattern) {
+            Match first = null;
+            int others = 0;
+            for (int i = 0; i < sections.size() && others < MAX_PLACES_COUNTED; i++) {
+                if (normalized[i] == null) {
+                    normalized[i] = TextNormalizer.normalize(sections.get(i).text());
+                    unwrapped[i] = unwrap(normalized[i]);
+                }
+                Match match = match(pattern, normalized[i], unwrapped[i], sections.get(i).location());
+                if (match == null) {
+                    continue;
+                }
+                if (first == null) {
+                    first = match;
+                } else {
+                    others++;
+                }
+            }
+            if (first == null) {
+                Match whole = match(pattern, wholeText, wholeUnwrapped, null);
+                return whole != null ? whole : new Match(null, null, null);
+            }
+            if (others == 0) {
+                return first;
+            }
+            String more = others >= MAX_PLACES_COUNTED ? MAX_PLACES_COUNTED + "+" : String.valueOf(others);
+            return new Match(first.location() + ", and " + more + " more " + (others == 1 ? "place" : "places"),
+                    first.excerpt(), first.matched());
+        }
+
+        private static Match match(Pattern pattern, String text, String unwrapped, String location) {
+            for (String candidate : new String[] {text, unwrapped}) {
+                Matcher m = pattern.matcher(candidate);
+                if (m.find()) {
+                    return new Match(location, excerpt(candidate, m.start(), m.end()),
+                            shorten(collapse(candidate.substring(m.start(), m.end())), MAX_MATCH_CHARS));
+                }
+            }
+            return null;
+        }
+
+        /** The match with some words either side, cut at word boundaries. */
+        private static String excerpt(String text, int start, int end) {
+            int from = Math.max(0, start - CONTEXT_CHARS);
+            int to = Math.min(text.length(), end + CONTEXT_CHARS);
+            if (from > 0) {
+                int space = indexOfWhitespace(text, from, start);
+                if (space >= 0) {
+                    from = space + 1;
+                }
+            }
+            if (to < text.length()) {
+                for (int i = to; i > end; i--) {
+                    if (Character.isWhitespace(text.charAt(i - 1))) {
+                        to = i - 1;
+                        break;
+                    }
+                }
+            }
+            // Built from the same shortened match the finding reports, so the
+            // client can find it in the quote and mark it.
+            String body = collapse(text.substring(from, start))
+                    + shorten(collapse(text.substring(start, end)), MAX_MATCH_CHARS)
+                    + collapse(text.substring(end, to));
+            return (from > 0 ? "\u2026" : "") + body.strip() + (to < text.length() ? "\u2026" : "");
+        }
+
+        private static int indexOfWhitespace(String text, int from, int before) {
+            for (int i = from; i < before; i++) {
+                if (Character.isWhitespace(text.charAt(i))) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static String collapse(String text) {
+            return text.replaceAll("\\s+", " ");
+        }
+
+        private static String shorten(String text, int max) {
+            return text.length() <= max ? text : text.substring(0, max) + "\u2026";
+        }
     }
 
     private static String unwrap(String text) {

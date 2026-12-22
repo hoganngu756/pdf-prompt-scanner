@@ -80,7 +80,12 @@ public class ScanOrchestrationService {
         }
 
         if (useHeuristics) {
-            ScanResponse.HeuristicResult hResult = heuristicScannerService.scan(extractedText);
+            List<TextSection> sections = new ArrayList<>();
+            if (!tags.hidden().isEmpty()) {
+                sections.add(new TextSection("Invisible Unicode tag characters", tags.hidden()));
+            }
+            sections.addAll(pdfData.textSections());
+            ScanResponse.HeuristicResult hResult = heuristicScannerService.scan(extractedText, sections);
             response.setHeuristicResult(hResult);
             if (!hResult.isSafe()) {
                 isOverallSafe = false;

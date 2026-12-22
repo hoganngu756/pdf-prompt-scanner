@@ -580,6 +580,16 @@ header h1.main-logo {
   overflow-y: auto;
 }
 
+/* The words a rule matched, inside the quote. */
+.evidence-match {
+  background: var(--danger-surface);
+  color: var(--danger-fg);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--danger-rule);
+  text-underline-offset: 2px;
+}
+
 .check.is-danger .evidence { border-left-color: var(--danger-rule); }
 .check.is-warn .evidence { border-left-color: var(--warn-rule); }
 

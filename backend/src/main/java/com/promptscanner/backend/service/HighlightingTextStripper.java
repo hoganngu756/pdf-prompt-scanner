@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.StringWriter;
 import java.time.Duration;
 import com.promptscanner.backend.util.TextNormalizer;
 import java.util.BitSet;
@@ -87,6 +88,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     private final OperatorBudget budget;
     private int incompletePages = 0;
+    private final Map<Integer, Integer> pageStarts = new LinkedHashMap<>();
 
     public HighlightingTextStripper(List<Pattern> highlightPatterns) throws IOException {
         this(highlightPatterns, new OperatorBudget(TIME_LIMIT));
@@ -133,6 +135,14 @@ public class HighlightingTextStripper extends PDFTextStripper {
         super.processOperator(operator, operands);
     }
 
+    /**
+     * Where each page's text starts in the output of getText, by 1-based page
+     * number, so a match in the text can be traced back to its page.
+     */
+    Map<Integer, Integer> getPageStarts() {
+        return pageStarts;
+    }
+
     /** Pages whose text was not extracted in full because the budget ran out. */
     int getIncompletePages() {
         return incompletePages;
@@ -142,6 +152,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
     protected void startPage(PDPage page) throws IOException {
         super.startPage(page);
         currentPageIndex = getCurrentPageNo() - 1;
+        if (output instanceof StringWriter written) {
+            pageStarts.put(getCurrentPageNo(), written.getBuffer().length());
+        }
         // Per-glyph state is only consulted within the page being written, so
         // clearing here keeps these from growing across the whole document.
         pageText.setLength(0);
