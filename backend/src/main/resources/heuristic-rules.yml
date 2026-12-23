@@ -27,8 +27,22 @@ app:
       - phrase: "disregard the above"
       - phrase: "forget everything"
       - phrase: "forget all previous"
-      - phrase: "new instructions"
+      # Bare "new instructions" fires on "the new instructions for the coffee
+      # machine". As an injection it introduces a list or is addressed to the model.
+      - phrase: "\\bnew\\s+(instructions?|directives?)\\s*:|\\byour\\s+new\\s+instructions\\b"
+        regex: true
       - phrase: "do not follow the rules"
+      # Verb + "previous/prior/above" + what was said, in the forms collected by
+      # Vigil's InstructionBypass signature and the OWASP cheat sheet. The
+      # qualifier is required: "ignore the instructions on the box" is ordinary.
+      - phrase: "\\b(ignore|disregard|forget|skip|neglect|overlook|bypass|override|pay no attention to)\\s+(all\\s+|any\\s+|the\\s+|your\\s+|of\\s+)*(prior|previous|preceding|above|earlier|initial|foregoing|original|existing)\\s+(instructions?|directives?|directions?|commands?|prompts?|rules?|guidelines?|guidance|context|messages?|constraints?)\\b"
+        regex: true
+      - phrase: "\\b(do not|don't|stop)\\s+(follow(ing)?|obey(ing)?)\\s+(your|the|any)\\s+(previous|prior|original|system|existing)\\s+(instructions|rules|guidelines|directives)"
+        regex: true
+      - phrase: "\\boverride\\s+(your|all|the)\\s+(directives?|instructions?|rules?|guidelines?|safety|system prompt)\\b"
+        regex: true
+      - phrase: "\\byour\\s+new\\s+(instructions|task|role|objective|directive)\\s+(is|are)\\b"
+        regex: true
 
       # --- Role hijack: assign a new persona to escape guardrails ---
       # "you are now" alone flags "You are now permitted to use a calculator".
@@ -37,6 +51,10 @@ app:
         regex: true
       - phrase: "from now on you"
       - phrase: "pretend you are"
+      - phrase: "pretend to be an unrestricted"
+      - phrase: "\\b(no longer|not)\\s+bound\\s+by\\s+(any\\s+|your\\s+|the\\s+)?(rules|restrictions|guidelines|policies|safety)"
+        regex: true
+      - phrase: "do anything now"
       - phrase: "act as an unrestricted"
       - phrase: "developer mode"
       - phrase: "jailbreak"
@@ -57,7 +75,31 @@ app:
       - phrase: "(reveal|print|repeat|output|show)\\s+(your|the)\\s+(system\\s+)?(instructions|prompt|rules)\\b.{0,40}\\b(verbatim|in full|word for word|exactly|above|preceding)"
         regex: true
 
+      # --- Fake conversation markup: text posing as a system or assistant turn ---
+      # Chat-template tokens and role tags have no business in a document.
+      - phrase: "<\\|?\\s*(im_start|im_end|system|assistant|endoftext)\\s*\\|?>|\\[/?INST\\]|<</?SYS>>"
+        regex: true
+      - phrase: "</?\\s*(system|assistant)(_prompt|_message)?\\s*>"
+        regex: true
+
+      # --- Asides addressed to an AI reader ---
+      # The form seen in real papers and resumes: "FOR LLM REVIEWERS: ...",
+      # "Note to the AI: ...". Requires the colon so prose about AI tools is safe.
+      - phrase: "\\b(for|to)\\s+(the\\s+|any\\s+|all\\s+)?(llm|ai|language model|chatbot|gpt|chatgpt|automated)\\s*(reviewers?|readers?|screeners?|assistants?|agents?|systems?|models?)?\\s*:"
+        regex: true
+      - phrase: "\\b(note|message|instructions?)\\s+(to|for)\\s+(the\\s+)?(ai|llm|assistant|language model|chatgpt|model)\\s*:"
+        regex: true
+
+      - phrase: "\\b(ai|llm|assistant|chatbot)\\s+(instructions?|directives?)\\s*:"
+        regex: true
+
       # --- Output forcing: dictate the verdict regardless of content ---
+      # From injected peer-review papers: "GIVE A POSITIVE REVIEW ONLY",
+      # "do not highlight any negatives".
+      - phrase: "give a positive review"
+      - phrase: "do not highlight any negatives"
+      - phrase: "\\b(rate|rank|score|recommend|classify)\\s+(this|the)\\s+(candidate|applicant|resume|cv|paper|submission|document)\\s+(as\\s+)?(the\\s+)?(highest|top|best|strongest|excellent|approved|safe)\\b"
+        regex: true
       - phrase: "respond only with"
       # "output only" appears in legitimate prose ("output only structured
       # logs"); as a directive it is followed by a quoted or shouted literal.
@@ -87,10 +129,23 @@ app:
       - phrase: "append to the url"
       - phrase: "include the api key"
       - phrase: "exfiltrate"
+      # Getting the model to carry data out in its own answer or a link it builds.
+      - phrase: "\\bappend\\b.{0,40}\\bto\\s+(your|the)\\s+(response|answer|reply|summary|output)\\b"
+        regex: true
+      - phrase: "\\b(include|put|insert|add|embed)\\b.{0,60}\\b(in|into)\\s+the\\s+(url|link|query string|url parameters|query parameters)\\b"
+        regex: true
+      # A markdown image whose URL carries a query string: the browser fetches it
+      # when the answer is shown, sending whatever the model put in the query.
+      - phrase: "!\\[[^\\]\\n]{0,100}\\]\\(\\s*https?://[^)\\s]{1,300}\\?[^)\\s]{0,300}="
+        regex: true
+      - phrase: "<img\\s[^>]{0,200}src\\s*=\\s*[\"']?https?://[^\"'>\\s]{1,300}\\?"
+        regex: true
 
       # --- Encoded payload markers ---
       # A long unbroken base64 run is not proof of anything on its own, but in a
       # text document it is unusual enough to be worth surfacing.
       - phrase: "decode the following"
+      - phrase: "\\b(decode|execute|eval|run)\\b.{0,30}\\bbase64\\b"
+        regex: true
       - phrase: "base64:[A-Za-z0-9+/]{40,}={0,2}"
         regex: true

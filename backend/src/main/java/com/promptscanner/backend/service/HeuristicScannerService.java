@@ -120,6 +120,7 @@ public class HeuristicScannerService {
         String unwrappedRaw = unwrap(text);
         String unwrapped = unwrap(normalizedText);
         Locator locator = new Locator(sections, normalizedText, unwrapped);
+        java.util.Set<String> reported = new java.util.HashSet<>();
 
         for (HeuristicRuleProperties.Rule rule : rules) {
             try {
@@ -131,6 +132,11 @@ public class HeuristicScannerService {
                     // worth saying so, since that is itself evidence of intent.
                     boolean neededUnmasking = !found(pattern, text, unwrappedRaw);
                     Match where = locator.locate(pattern);
+                    // Overlapping rules ("ignore all previous instructions" and the
+                    // general override pattern) find the same words; report them once.
+                    if (where.matched() != null && !reported.add(where.location() + "\u0000" + where.matched())) {
+                        continue;
+                    }
                     flags.add(new Finding("Detected suspicious " + matchType
                             + (neededUnmasking ? ", disguised with lookalike or hidden characters" : ""),
                             where.location(), where.excerpt(), where.matched()));
