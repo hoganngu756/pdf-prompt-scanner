@@ -68,6 +68,18 @@
 	</dependencies>
 
 	<build>
+		<!-- The gitignored Gemini key file sits in src/main/resources for local
+		     runs. Packaged, it would ship inside every jar built on a developer's
+		     machine, so it is left out and read from the source tree instead
+		     (see application.properties). -->
+		<resources>
+			<resource>
+				<directory>src/main/resources</directory>
+				<excludes>
+					<exclude>application-secrets.properties</exclude>
+				</excludes>
+			</resource>
+		</resources>
 		<plugins>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
