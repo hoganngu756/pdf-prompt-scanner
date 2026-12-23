@@ -41,9 +41,8 @@ The benchmark in [`benchmark/`](benchmark) runs the scanner against generated PD
 **Known gaps:**
 - Rewording defeats fixed rules; that is what the optional AI check is for.
 - A rule can miss a phrase hyphenated across two lines.
-- The visual check assumes a white page. It catches near-white text (lighter than about #E6E6E6), but not text the same colour as a coloured background, text placed off the page, or text hidden behind a shape.
+- The visual check judges text against the filled rectangles drawn behind it, and against a white page otherwise. It catches near-white text (lighter than about #E6E6E6) and text the same colour as its rectangle, but not backgrounds that are images, gradients or other shapes, text placed off the page, or text hidden behind a shape.
 - Horizontally squashed text is not flagged as tiny.
-- White text on a dark background can be flagged as hidden when it shares a line with ordinary text.
 - Metadata that isn't plain text, and XMP attached to individual pages or images, is not read yet.
 - Attachments are read only if they are plain text; any other attachment makes the result Inconclusive.
 

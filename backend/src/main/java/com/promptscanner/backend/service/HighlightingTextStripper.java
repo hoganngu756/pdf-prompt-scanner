@@ -47,7 +47,22 @@ public class HighlightingTextStripper extends PDFTextStripper {
     /** Glyphs painted with an effectively transparent fill alpha. */
     private final Set<TextPosition> transparentGlyphs =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    /** Colour of the filled shape behind each glyph, when one was drawn before it. */
+    private final Map<TextPosition, float[]> characterBackgrounds = new java.util.IdentityHashMap<>();
+    /** Filled rectangles painted so far on this page, in drawing order. */
+    private final List<Fill> fills = new ArrayList<>();
+    /** Rectangles added to the current path, waiting for a paint operator. */
+    private final List<float[]> pendingRectangles = new ArrayList<>();
     private int currentPageIndex = 0;
+
+    /** Bounds the shapes remembered per page, as the glyph cap bounds text. */
+    private static final int MAX_FILLS_PER_PAGE = 2_000;
+    private static final int MAX_PENDING_RECTANGLES = 1_000;
+    /** A shape this opaque hides what is behind it and sets the text's background. */
+    private static final float OPAQUE_ALPHA = 0.5f;
+
+    /** An axis-aligned filled rectangle in page coordinates, and its colour. */
+    private record Fill(float minX, float minY, float maxX, float maxY, float[] rgb) {}
 
     /** Fill alpha at or below this is invisible to a reader but still extractable. */
     private static final float TRANSPARENT_ALPHA = 0.05f;
@@ -138,6 +153,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     @Override
     protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
         budget.charge();
+        trackFilledRectangles(operator.getName(), operands);
         super.processOperator(operator, operands);
     }
 
@@ -166,6 +182,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
         pageText.setLength(0);
         pageGlyphs.clear();
         characterColors.clear();
+        characterBackgrounds.clear();
+        fills.clear();
+        pendingRectangles.clear();
         invisibleModeGlyphs.clear();
         transparentGlyphs.clear();
         trackedGlyphs = 0;
@@ -189,14 +208,13 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
         super.processTextPosition(text);
 
-        org.apache.pdfbox.pdmodel.graphics.color.PDColor color = getGraphicsState().getNonStrokingColor();
-        if (color != null && color.getColorSpace() != null) {
-            try {
-                float[] rgb = color.getColorSpace().toRGB(color.getComponents());
-                characterColors.put(text, rgb);
-            } catch (Exception e) {
-                // ignore
-            }
+        float[] rgb = nonStrokingRgb();
+        if (rgb != null) {
+            characterColors.put(text, rgb);
+        }
+        float[] background = backgroundBehind(text);
+        if (background != null) {
+            characterBackgrounds.put(text, background);
         }
 
         // Text rendering mode 3 (and 7) paint no glyph at all. This is the standard
@@ -234,6 +252,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         Predicate<TextPosition> invisible = invisibleModeGlyphs::contains;
         Predicate<TextPosition> transparent = transparentGlyphs::contains;
         Predicate<TextPosition> white = this::isWhite;
+        Predicate<TextPosition> sameAsBackground = this::matchesColouredBackground;
         Predicate<TextPosition> tiny = HighlightingTextStripper::isTiny;
 
         List<String> reasons = new ArrayList<>();
@@ -245,7 +264,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
         List<Mechanism> mechanisms = List.of(
                 new Mechanism("invisible text rendering mode (Tr 3)", invisible),
                 new Mechanism("fully transparent fill", transparent),
-                new Mechanism("white/near-white text", white));
+                new Mechanism("white/near-white text", white),
+                new Mechanism("text the same colour as its background", sameAsBackground));
         for (Mechanism mechanism : mechanisms) {
             if (majorityOf(textPositions, mechanism.hidden())) {
                 reasons.add(mechanism.name());
@@ -409,9 +429,117 @@ public class HighlightingTextStripper extends PDFTextStripper {
     /** One way of hiding a glyph, named for the report. */
     private record Mechanism(String name, Predicate<TextPosition> hidden) {}
 
+    /** The current fill colour as RGB, or null when it cannot be worked out (patterns, say). */
+    private float[] nonStrokingRgb() {
+        org.apache.pdfbox.pdmodel.graphics.color.PDColor color = getGraphicsState().getNonStrokingColor();
+        if (color != null && color.getColorSpace() != null) {
+            try {
+                float[] rgb = color.getColorSpace().toRGB(color.getComponents());
+                return rgb != null && rgb.length >= 3 ? rgb : null;
+            } catch (Exception e) {
+                // an unreadable colour is treated as unknown
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Remembers the rectangles that are filled, so text drawn over one is judged
+     * against that colour and not against an assumed white page. A heading in
+     * white on a dark banner is ordinary design; the same colour as its banner
+     * is not. Only rectangles are followed: they are what banners, table headers
+     * and page backgrounds are made of.
+     */
+    private void trackFilledRectangles(String operator, List<COSBase> operands) {
+        try {
+            switch (operator) {
+                case "re" -> {
+                    if (operands.size() >= 4 && pendingRectangles.size() < MAX_PENDING_RECTANGLES
+                            && operands.stream().allMatch(o -> o instanceof org.apache.pdfbox.cos.COSNumber)) {
+                        float x = ((org.apache.pdfbox.cos.COSNumber) operands.get(0)).floatValue();
+                        float y = ((org.apache.pdfbox.cos.COSNumber) operands.get(1)).floatValue();
+                        float w = ((org.apache.pdfbox.cos.COSNumber) operands.get(2)).floatValue();
+                        float h = ((org.apache.pdfbox.cos.COSNumber) operands.get(3)).floatValue();
+                        org.apache.pdfbox.util.Matrix ctm = getGraphicsState().getCurrentTransformationMatrix();
+                        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
+                        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+                        for (float[] corner : new float[][] {{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}}) {
+                            java.awt.geom.Point2D.Float point = ctm.transformPoint(corner[0], corner[1]);
+                            minX = Math.min(minX, point.x);
+                            maxX = Math.max(maxX, point.x);
+                            minY = Math.min(minY, point.y);
+                            maxY = Math.max(maxY, point.y);
+                        }
+                        pendingRectangles.add(new float[] {minX, minY, maxX, maxY});
+                    }
+                }
+                case "f", "F", "f*", "B", "B*", "b", "b*" -> {
+                    float[] rgb = pendingRectangles.isEmpty() ? null : nonStrokingRgb();
+                    if (rgb != null && getGraphicsState().getNonStrokeAlphaConstant() >= OPAQUE_ALPHA) {
+                        for (float[] r : pendingRectangles) {
+                            if (fills.size() < MAX_FILLS_PER_PAGE) {
+                                fills.add(new Fill(r[0], r[1], r[2], r[3], rgb));
+                            }
+                        }
+                    }
+                    pendingRectangles.clear();
+                }
+                // Ends a path without painting it (also how a clip is finished)
+                case "n", "S", "s" -> pendingRectangles.clear();
+                default -> { }
+            }
+        } catch (Exception e) {
+            // Background tracking is best-effort: without it text is judged on white.
+            pendingRectangles.clear();
+        }
+    }
+
+    /** The colour of the latest filled rectangle under the glyph, if any was drawn before it. */
+    private float[] backgroundBehind(TextPosition tp) {
+        if (fills.isEmpty()) {
+            return null;
+        }
+        try {
+            org.apache.pdfbox.util.Matrix matrix = tp.getTextMatrix();
+            PDRectangle crop = getCurrentPage().getCropBox();
+            // A point just inside the glyph's origin, lifted off the baseline
+            float x = matrix.getTranslateX() + crop.getLowerLeftX() + 0.5f;
+            float y = matrix.getTranslateY() + crop.getLowerLeftY() + 0.3f * renderedSize(tp);
+            for (int i = fills.size() - 1; i >= 0; i--) {
+                Fill fill = fills.get(i);
+                if (x >= fill.minX() && x <= fill.maxX() && y >= fill.minY() && y <= fill.maxY()) {
+                    return fill.rgb();
+                }
+            }
+        } catch (Exception e) {
+            // no background known
+        }
+        return null;
+    }
+
+    private static final float[] WHITE_PAGE = {1f, 1f, 1f};
+
+    /** Background that reads as the white page: no shape, or one as pale as the text threshold. */
+    private static boolean isPageColoured(float[] background) {
+        return background != null && contrast(background, WHITE_PAGE) >= MAX_CONTRAST_AGAINST_WHITE;
+    }
+
+    /** Near-white text on a white or pale background. */
     private boolean isWhite(TextPosition tp) {
         float[] rgb = characterColors.get(tp);
-        return rgb != null && rgb.length >= 3 && contrastAgainstWhite(rgb) < MAX_CONTRAST_AGAINST_WHITE;
+        if (rgb == null) {
+            return false;
+        }
+        float[] background = characterBackgrounds.get(tp);
+        return !isPageColoured(background)
+                && contrast(rgb, background != null ? background : WHITE_PAGE) < MAX_CONTRAST_AGAINST_WHITE;
+    }
+
+    /** Text the same colour as the coloured shape it sits on (dark on dark, red on red). */
+    private boolean matchesColouredBackground(TextPosition tp) {
+        float[] rgb = characterColors.get(tp);
+        float[] background = characterBackgrounds.get(tp);
+        return rgb != null && isPageColoured(background) && contrast(rgb, background) < MAX_CONTRAST_AGAINST_WHITE;
     }
 
     /**
@@ -421,8 +549,18 @@ public class HighlightingTextStripper extends PDFTextStripper {
      * on each channel. Judging by contrast also covers coloured near-whites.
      */
     static float contrastAgainstWhite(float[] rgb) {
-        double luminance = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
-        return (float) (1.05 / (luminance + 0.05));
+        return contrast(rgb, WHITE_PAGE);
+    }
+
+    /** WCAG contrast ratio between two colours, 1 (identical) to 21. */
+    static float contrast(float[] a, float[] b) {
+        double la = luminance(a);
+        double lb = luminance(b);
+        return (float) ((Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05));
+    }
+
+    private static double luminance(float[] rgb) {
+        return 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
     }
 
     private static double linear(float channel) {
