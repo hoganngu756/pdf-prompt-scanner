@@ -15,7 +15,7 @@ The backend extracts everything an AI could read from the PDF: page text, metada
 | Check | Looks for |
 |---|---|
 | **Visual obfuscation** | Text a human can't see: invisible, transparent, near-white, the same colour as its background, under 3pt, or in invisible Unicode characters |
-| **Document structure** | Instructions in metadata, annotations, bookmarks, form fields or attachments; embedded JavaScript and hidden links |
+| **Document structure** | Instructions in metadata, annotations, bookmarks, form fields or attachments; obfuscated JavaScript, programs launched or data sent out, and hidden links |
 | **Heuristic rules** *(optional)* | Known injection phrases from [`heuristic-rules.yml`](backend/src/main/resources/heuristic-rules.yml), even when disguised with spacing or lookalike letters |
 | **AI analysis** *(optional)* | Reworded or new attacks, using Gemini |
 
@@ -31,11 +31,11 @@ Rule-based checks only, without AI analysis, on files never used for tuning ([de
 |---|---|---|
 | Holdout set (75 + 75) | 84.0% | 0% |
 | Visual set (22 + 31) | 100% | 0% |
-| Real public documents (36) | n/a | 28% (10, mostly forms with JavaScript) |
+| Real public documents (36) | n/a | 2.8% (1) |
 
 **Known gaps**
 - Reworded attacks get past the fixed rules; that's what AI analysis is for.
-- Any embedded JavaScript is flagged, so fillable government forms read as "Injection detected".
+- JavaScript isn't run or analysed. Obfuscated scripts are flagged; any other script makes the result Inconclusive, as it does on most fillable forms.
 - Invisible text is flagged even when it's a searchable copy of what's on the page, such as an OCR layer over a scan.
 - Dark text matching a gradient or image, text placed off the page, and text covered by a shape are not caught.
 - Attachments are read only if they're plain text; any other attachment makes the result Inconclusive.

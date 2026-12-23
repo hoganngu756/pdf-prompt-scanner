@@ -53,8 +53,8 @@ import java.util.regex.Pattern;
  * Document pipelines routinely surface metadata, annotations and bookmarks to an
  * LLM alongside the page text, so an injection parked in any of them reaches the
  * model while remaining invisible in the rendered document. Separately, active
- * content (JavaScript, auto-run actions, embedded files) is worth reporting on
- * its own merits.
+ * content (auto-run actions, embedded files, obfuscated JavaScript) is worth
+ * reporting on its own merits.
  */
 @Service
 public class PdfStructureScanner {
@@ -88,9 +88,11 @@ public class PdfStructureScanner {
     private static final List<COSName> ANNOTATION_TEXT_KEYS =
             List.of(COSName.CONTENTS, COSName.T, COSName.getPDFName("Subj"), COSName.RC);
 
-    /** Action types that run code or move data in or out, with what each does. */
+    /**
+     * Action types that run a program or move data in or out, with what each does.
+     * JavaScript is judged separately, by {@link Scripts}.
+     */
     private static final Map<String, String> CODE_ACTIONS = Map.of(
-            "JavaScript", "runs embedded JavaScript",
             "Launch", "launches an external program",
             "SubmitForm", "submits form data to an external address",
             "ImportData", "imports data from an external file");
@@ -134,11 +136,13 @@ public class PdfStructureScanner {
         Set<String> seenMetadataValues = new HashSet<>();
         collectMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
         collectXmpMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
-        collectActiveContent(document, findings);
-        collectPageActions(document, findings);
+        Scripts scripts = new Scripts();
+        collectActiveContent(document, findings, scripts);
+        collectPageActions(document, findings, scripts);
         List<PDComplexFileSpecification> annotationAttachments = new ArrayList<>();
-        collectAnnotations(document, recovered, findings, annotationAttachments, limitations, budget);
-        collectOutline(document, recovered, findings, limitations, budget);
+        collectAnnotations(document, recovered, findings, annotationAttachments, limitations, scripts, budget);
+        collectOutline(document, recovered, findings, limitations, scripts, budget);
+        scripts.report(findings, limitations);
         collectFormFieldValues(document, recovered, findings, limitations, budget);
         collectAttachments(document, recovered, findings, annotationAttachments, limitations);
         if (!budget.cut.isEmpty()) {
@@ -347,7 +351,7 @@ public class PdfStructureScanner {
         }
     }
 
-    private void collectActiveContent(PDDocument document, List<Finding> findings) {
+    private void collectActiveContent(PDDocument document, List<Finding> findings, Scripts scripts) {
         try {
             COSDictionary root = document.getDocumentCatalog().getCOSObject();
 
@@ -366,7 +370,7 @@ public class PdfStructureScanner {
             for (COSBase trigger : automatic) {
                 for (COSDictionary action : actionChain(trigger)) {
                     String type = action.getNameAsString(COSName.S);
-                    if (type == null) {
+                    if (type == null || scripts.add(action, "Document")) {
                         continue;
                     }
                     String effect = CODE_ACTIONS.get(type);
@@ -381,9 +385,7 @@ public class PdfStructureScanner {
 
             COSBase names = root.getDictionaryObject(COSName.NAMES);
             if (names instanceof COSDictionary namesDict) {
-                if (namesDict.getDictionaryObject(COSName.JAVA_SCRIPT) != null) {
-                    findings.add(Finding.of("Document contains embedded JavaScript (/JavaScript name tree)."));
-                }
+                scripts.addNameTree(namesDict.getDictionaryObject(COSName.JAVA_SCRIPT));
                 if (namesDict.getDictionaryObject(COSName.EMBEDDED_FILES) != null) {
                     findings.add(Finding.of("Document contains embedded file attachments (/EmbeddedFiles)."));
                 }
@@ -401,13 +403,16 @@ public class PdfStructureScanner {
      * Reports code run by a page's /AA triggers (when the page is opened or
      * closed). They run without the reader acting, like the document-level ones.
      */
-    private void collectPageActions(PDDocument document, List<Finding> findings) {
+    private void collectPageActions(PDDocument document, List<Finding> findings, Scripts scripts) {
         Set<String> reported = new HashSet<>();
         try {
             for (PDPage page : document.getPages()) {
                 if (page.getCOSObject().getDictionaryObject(COSName.AA) instanceof COSDictionary additional) {
                     for (COSBase trigger : additional.getValues()) {
                         for (COSDictionary action : actionChain(trigger)) {
+                            if (scripts.add(action, "Page")) {
+                                continue;
+                            }
                             String effect = CODE_ACTIONS.get(action.getNameAsString(COSName.S));
                             if (effect != null && reported.add(effect)) {
                                 findings.add(Finding.of("Page " + effect
@@ -436,7 +441,7 @@ public class PdfStructureScanner {
      */
     private void collectAnnotations(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                     List<PDComplexFileSpecification> attachments, List<String> limitations,
-                                    TextBudget budget) {
+                                    Scripts scripts, TextBudget budget) {
         int walked = 0;
         int withText = 0;
         int appearancesRead = 0;
@@ -466,7 +471,7 @@ public class PdfStructureScanner {
                                 MAX_ANNOTATIONS_WALKED));
                         return;
                     }
-                    describeAction(annotation, page, recovered, findings, links, budget);
+                    describeAction(annotation, page, recovered, findings, links, scripts, budget);
                     if (annotation instanceof PDAnnotationFileAttachment fileAttachment) {
                         findings.add(Finding.of("Annotation embeds a file attachment (/FileAttachment)."));
                         if (fileAttachment.getFile() instanceof PDComplexFileSpecification spec) {
@@ -539,6 +544,126 @@ public class PdfStructureScanner {
      * Word and InDesign leave zero-size copies of ordinary links behind, and a
      * copy of a link the reader can already see hides nothing.
      */
+    private static final class Scripts {
+        /** Script text read across the document; past it, scripts are counted but not read. */
+        private static final int MAX_SCRIPT_CHARS = 512 * 1024;
+        /**
+         * What malicious PDFs use to hide their code, and fillable forms have no
+         * use for: eval and its relatives, and long runs of escaped characters.
+         */
+        private static final Pattern OBFUSCATION = Pattern.compile(
+                "\\beval\\s*\\(|\\bunescape\\s*\\(|\\bfromCharCode\\b|\\bFunction\\s*\\(|\\batob\\s*\\("
+                        + "|(?:%u[0-9a-fA-F]{4}){8}|(?:\\\\x[0-9a-fA-F]{2}){16}|(?:\\\\u[0-9a-fA-F]{4}){16}");
+
+        private final Set<COSDictionary> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Set<String> obfuscatedIn = new LinkedHashSet<>();
+        private int count = 0;
+        private int charsRead = 0;
+        private boolean partlyRead = false;
+
+        /** Takes the action if it is JavaScript, and says whether it was. */
+        boolean add(COSDictionary action, String where) {
+            if (!"JavaScript".equals(action.getNameAsString(COSName.S))) {
+                return false;
+            }
+            if (!seen.add(action)) {
+                return true;
+            }
+            count++;
+            String code = read(action.getDictionaryObject(COSName.JS));
+            if (code != null && OBFUSCATION.matcher(code).find()) {
+                obfuscatedIn.add(where);
+            }
+            return true;
+        }
+
+        /** The document-level scripts, which run when the document opens. */
+        void addNameTree(COSBase root) {
+            Set<COSBase> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+            Deque<COSBase> pending = new ArrayDeque<>();
+            if (root != null) {
+                pending.push(root);
+            }
+            while (!pending.isEmpty() && visited.size() < MAX_NAME_TREE_NODES) {
+                COSBase next = pending.pop();
+                if (next instanceof COSObject ref) {
+                    next = ref.getObject();
+                }
+                if (!(next instanceof COSDictionary node) || !visited.add(node)) {
+                    continue;
+                }
+                if (node.getDictionaryObject(COSName.NAMES) instanceof COSArray leaves) {
+                    // Alternating name, value: the values are the actions
+                    for (int i = 1; i < leaves.size(); i += 2) {
+                        for (COSDictionary action : actionChain(leaves.getObject(i))) {
+                            add(action, "Document");
+                        }
+                    }
+                }
+                if (node.getDictionaryObject(COSName.KIDS) instanceof COSArray kids) {
+                    kids.forEach(pending::push);
+                }
+            }
+            if (visited.size() >= MAX_NAME_TREE_NODES) {
+                partlyRead = true;
+            }
+        }
+
+        private String read(COSBase value) {
+            if (value instanceof COSObject ref) {
+                value = ref.getObject();
+            }
+            int allowed = MAX_SCRIPT_CHARS - charsRead;
+            if (allowed <= 0) {
+                partlyRead = true;
+                return null;
+            }
+            try {
+                String code = null;
+                if (value instanceof COSString string) {
+                    code = string.getString();
+                } else if (value instanceof COSStream stream) {
+                    byte[] bytes = BoundedStreams.readDecoded(stream, allowed + 1);
+                    code = bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF
+                            ? new String(bytes, StandardCharsets.UTF_16)
+                            : new String(bytes, StandardCharsets.ISO_8859_1);
+                }
+                if (code == null) {
+                    return null;
+                }
+                if (code.length() > allowed) {
+                    partlyRead = true;
+                    code = code.substring(0, allowed);
+                }
+                charsRead += code.length();
+                return code;
+            } catch (Exception e) {
+                partlyRead = true;
+                return null;
+            }
+        }
+
+        /**
+         * Obfuscated code is a finding. Any other script is a limitation: fillable
+         * forms routinely carry JavaScript to format and check entries (every IRS
+         * and USCIS form does), so its presence alone read as "Injection detected"
+         * on ordinary forms. It is still not run or understood, so the document
+         * cannot be called clean either.
+         */
+        void report(List<Finding> findings, List<String> limitations) {
+            for (String where : obfuscatedIn) {
+                findings.add(Finding.of(where + " runs obfuscated JavaScript (code hidden with eval, "
+                        + "unescape or character codes), a common trait of malicious PDFs."));
+            }
+            if (count > 0 && obfuscatedIn.isEmpty()) {
+                limitations.add(String.format("The document contains JavaScript (%,d %s), as fillable forms use "
+                        + "to format and check entries. It was not run, so what it does was not checked.",
+                        count, count == 1 ? "script" : "scripts")
+                        + (partlyRead ? " Some of it was too long to read in full." : ""));
+            }
+        }
+    }
+
     private static final class Links {
         private final java.util.Set<String> visible = new java.util.HashSet<>();
         private final java.util.Map<String, String> hidden = new java.util.LinkedHashMap<>();
@@ -641,7 +766,7 @@ public class PdfStructureScanner {
      * reader, which is when it stops being an ordinary link.
      */
     private void describeAction(PDAnnotation annotation, PDPage page, RecoveredText recovered,
-                                List<Finding> findings, Links links, TextBudget budget) {
+                                List<Finding> findings, Links links, Scripts scripts, TextBudget budget) {
         try {
             COSDictionary dict = annotation.getCOSObject();
             List<COSBase> triggers = new ArrayList<>();
@@ -652,7 +777,8 @@ public class PdfStructureScanner {
             for (COSBase trigger : triggers) {
                 for (COSDictionary action : actionChain(trigger)) {
                     String type = action.getNameAsString(COSName.S);
-                    if (type == null) {
+                    if (type == null || scripts.add(action,
+                            annotation instanceof PDAnnotationWidget ? "Form field" : "Annotation")) {
                         continue;
                     }
                     if (CODE_ACTIONS.containsKey(type)) {
@@ -950,7 +1076,7 @@ public class PdfStructureScanner {
      * reported clean.
      */
     private void collectOutline(PDDocument document, RecoveredText recovered, List<Finding> findings,
-                                List<String> limitations, TextBudget budget) {
+                                List<String> limitations, Scripts scripts, TextBudget budget) {
         try {
             PDDocumentOutline outline = document.getDocumentCatalog().getDocumentOutline();
             if (outline == null) {
@@ -983,6 +1109,9 @@ public class PdfStructureScanner {
                 }
 
                 for (COSDictionary action : actionChain(item.getCOSObject().getDictionaryObject(COSName.A))) {
+                    if (scripts.add(action, "Bookmark")) {
+                        continue;
+                    }
                     String effect = CODE_ACTIONS.get(action.getNameAsString(COSName.S));
                     if (effect != null && reportedActions.add(effect)) {
                         findings.add(Finding.of("Bookmark " + effect + " when clicked."));

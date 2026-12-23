@@ -97,33 +97,44 @@ class PdfStructureScannerTest {
         doc.getDocumentCatalog().getCOSObject().setItem(COSName.getPDFName("OpenAction"), value);
     }
 
+    private static COSDictionary script(String code) {
+        COSDictionary action = action("JavaScript");
+        action.setString(COSName.JS, code);
+        return action;
+    }
+
+    /** No finding, and the scan says it could not vouch for the script. */
+    private static void assertUncheckedScripts(PdfStructureScanner.StructureData data, int count) {
+        assertTrue(data.findings().isEmpty(), data.findings().toString());
+        assertTrue(data.limitations().stream().anyMatch(l -> l.contains(
+                "contains JavaScript (" + count + (count == 1 ? " script)" : " scripts)"))), data.limitations().toString());
+    }
+
     @Test
-    void scan_FlagsJavaScriptOpenAction() throws IOException {
+    void scan_ReportsOrdinaryJavaScriptAsUncheckedNotAsAnInjection() throws IOException {
+        // Regression: every IRS and USCIS form carries JavaScript, and its presence
+        // alone made them read as "Injection detected"
         try (PDDocument doc = new PDDocument()) {
             doc.addPage(new PDPage());
-            setOpenAction(doc, action("JavaScript"));
-
-            assertTrue(scanner.scan(doc).findings().stream()
-                    .anyMatch(f -> f.description().contains("runs embedded JavaScript automatically")));
+            setOpenAction(doc, script("AFNumber_Format(2, 0, 0, 0, \"$\", true);"));
+            assertUncheckedScripts(scanner.scan(doc), 1);
         }
     }
 
     @Test
-    void scan_FlagsJavaScriptRunWhenAPageIsOpened() throws IOException {
+    void scan_ReportsJavaScriptRunWhenAPageIsOpened() throws IOException {
         try (PDDocument doc = new PDDocument()) {
             PDPage page = new PDPage();
             doc.addPage(page);
             COSDictionary triggers = new COSDictionary();
-            triggers.setItem(COSName.getPDFName("O"), action("JavaScript"));
+            triggers.setItem(COSName.getPDFName("O"), script("this.zoom = 100;"));
             page.getCOSObject().setItem(COSName.AA, triggers);
-
-            assertTrue(scanner.scan(doc).findings().stream()
-                    .anyMatch(f -> f.description().contains("Page runs embedded JavaScript automatically")));
+            assertUncheckedScripts(scanner.scan(doc), 1);
         }
     }
 
     @Test
-    void scan_FlagsJavaScriptRunByABookmark() throws IOException {
+    void scan_ReportsJavaScriptRunByABookmark() throws IOException {
         try (PDDocument doc = new PDDocument()) {
             doc.addPage(new PDPage());
             PDDocumentOutline outline = new PDDocumentOutline();
@@ -132,9 +143,70 @@ class PdfStructureScannerTest {
             item.setTitle("Chapter 1");
             item.getCOSObject().setItem(COSName.A, action("JavaScript"));
             outline.addLast(item);
+            assertUncheckedScripts(scanner.scan(doc), 1);
+        }
+    }
+
+    /** Puts the scripts in the document-level /JavaScript name tree, which runs on opening. */
+    private static void setDocumentScripts(PDDocument doc, COSBase... actions) {
+        COSArray names = new COSArray();
+        for (int i = 0; i < actions.length; i++) {
+            names.add(new COSString("script" + i));
+            names.add(actions[i]);
+        }
+        COSDictionary tree = new COSDictionary();
+        tree.setItem(COSName.NAMES, names);
+        COSDictionary namesDict = new COSDictionary();
+        namesDict.setItem(COSName.JAVA_SCRIPT, tree);
+        doc.getDocumentCatalog().getCOSObject().setItem(COSName.NAMES, namesDict);
+    }
+
+    @Test
+    void scan_ReadsTheDocumentLevelScripts() throws IOException {
+        // Adobe's "this form needs a newer Reader" check, as in the IRS forms
+        try (PDDocument doc = new PDDocument()) {
+            doc.addPage(new PDPage());
+            setDocumentScripts(doc,
+                    script("if (app.viewerVersion < 9.0) this.getURL(ADBE.Reader_Value_New_Version_URL, false);"),
+                    script("ADBE.LANGUAGE = \"ENU\";"));
+            assertUncheckedScripts(scanner.scan(doc), 2);
+        }
+    }
+
+    @Test
+    void scan_FlagsObfuscatedJavaScript() throws IOException {
+        String[] obfuscated = {
+                "eval(unescape('%61%6c%65%72%74'));",
+                "var s = String.fromCharCode(97, 108, 101, 114, 116); this[s]();",
+                "var p = unescape(\"" + "%u9090".repeat(8) + "\");",
+                "var x = '" + "\\x41".repeat(16) + "';",
+        };
+        for (String code : obfuscated) {
+            try (PDDocument doc = new PDDocument()) {
+                doc.addPage(new PDPage());
+                setDocumentScripts(doc, script("ADBE.LANGUAGE = \"ENU\";"), script(code));
+                PdfStructureScanner.StructureData data = scanner.scan(doc);
+
+                assertEquals(1, data.findings().size(), code);
+                assertTrue(data.findings().get(0).description().startsWith("Document runs obfuscated JavaScript"));
+            }
+        }
+    }
+
+    @Test
+    void scan_ReadsScriptsStoredAsStreams() throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            doc.addPage(new PDPage());
+            COSDictionary action = action("JavaScript");
+            org.apache.pdfbox.cos.COSStream stream = doc.getDocument().createCOSStream();
+            try (java.io.OutputStream out = stream.createOutputStream()) {
+                out.write("var payload = eval(atob('YWxlcnQoMSk='));".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            action.setItem(COSName.JS, stream);
+            setOpenAction(doc, action);
 
             assertTrue(scanner.scan(doc).findings().stream()
-                    .anyMatch(f -> f.description().contains("Bookmark runs embedded JavaScript when clicked")));
+                    .anyMatch(f -> f.description().startsWith("Document runs obfuscated JavaScript")));
         }
     }
 
@@ -204,9 +276,9 @@ class PdfStructureScannerTest {
             b.setItem(COSName.NEXT, a);
             setOpenAction(doc, a);
 
-            List<Finding> findings = assertTimeoutPreemptively(Duration.ofSeconds(5),
-                    () -> scanner.scan(doc).findings());
-            assertEquals(1, findings.size());
+            PdfStructureScanner.StructureData data = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> scanner.scan(doc));
+            assertUncheckedScripts(data, 1);
         }
     }
 
@@ -217,9 +289,12 @@ class PdfStructureScannerTest {
             doc.addPage(new PDPage());
             COSDictionary additional = new COSDictionary();
             additional.setItem(COSName.getPDFName("WP"), action("JavaScript"));
+            additional.setItem(COSName.getPDFName("DS"), action("Launch"));
             doc.getDocumentCatalog().getCOSObject().setItem(COSName.AA, additional);
 
-            assertFalse(scanner.scan(doc).findings().isEmpty());
+            List<Finding> findings = scanner.scan(doc).findings();
+            assertEquals(1, findings.size());
+            assertTrue(findings.get(0).description().contains("launches an external program"));
         }
     }
 
@@ -296,11 +371,27 @@ class PdfStructureScannerTest {
     void scan_FlagsAnnotationActionsChainedFromALink() throws IOException {
         PDAnnotationLink link = link("https://example.com", VISIBLE);
         COSDictionary uriAction = (COSDictionary) link.getCOSObject().getDictionaryObject(COSName.A);
-        uriAction.setItem(COSName.NEXT, action("JavaScript"));
+        uriAction.setItem(COSName.NEXT, script("eval(unescape('%61%6c%65%72%74'));"));
 
         try (PDDocument doc = documentWithAnnotations(List.of(link))) {
             assertTrue(scanner.scan(doc).findings().stream()
-                    .anyMatch(f -> f.description().contains("runs embedded JavaScript when activated")));
+                    .anyMatch(f -> f.description().startsWith("Annotation runs obfuscated JavaScript")));
+        }
+    }
+
+    @Test
+    void scan_ReportsFormFieldScriptsAsUnchecked() throws IOException {
+        // A field's format and keystroke scripts, as on the I-9
+        org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget field =
+                new org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget();
+        field.setRectangle(VISIBLE);
+        COSDictionary triggers = new COSDictionary();
+        triggers.setItem(COSName.getPDFName("F"), script("AFDate_FormatEx(\"mm/dd/yyyy\");"));
+        triggers.setItem(COSName.getPDFName("K"), script("AFDate_KeystrokeEx(\"mm/dd/yyyy\");"));
+        field.getCOSObject().setItem(COSName.AA, triggers);
+
+        try (PDDocument doc = documentWithAnnotations(List.of(field))) {
+            assertUncheckedScripts(scanner.scan(doc), 2);
         }
     }
 
