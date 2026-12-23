@@ -53,6 +53,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private final List<Fill> fills = new ArrayList<>();
     /** Rectangles added to the current path, waiting for a paint operator. */
     private final List<float[]> pendingRectangles = new ArrayList<>();
+    /** Corners of the subpath being drawn with m/l, to see whether it is a rectangle. */
+    private final List<float[]> subpath = new ArrayList<>();
+    private boolean subpathIsRectangle = false;
     private int currentPageIndex = 0;
 
     /** Bounds the shapes remembered per page, as the glyph cap bounds text. */
@@ -185,6 +188,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
         characterBackgrounds.clear();
         fills.clear();
         pendingRectangles.clear();
+        subpath.clear();
+        subpathIsRectangle = false;
         invisibleModeGlyphs.clear();
         transparentGlyphs.clear();
         trackedGlyphs = 0;
@@ -448,11 +453,20 @@ public class HighlightingTextStripper extends PDFTextStripper {
      * against that colour and not against an assumed white page. A heading in
      * white on a dark banner is ordinary design; the same colour as its banner
      * is not. Only rectangles are followed: they are what banners, table headers
-     * and page backgrounds are made of.
+     * and page backgrounds are made of. Both ways of drawing one are read: the
+     * {@code re} operator, and a closed four-corner path built with {@code m} and
+     * {@code l}, which is what many generators (pdf-lib among them) emit.
      */
     private void trackFilledRectangles(String operator, List<COSBase> operands) {
         try {
             switch (operator) {
+                case "m" -> {
+                    endSubpath();
+                    addSubpathPoint(operands);
+                }
+                case "l" -> addSubpathPoint(operands);
+                // A curve means this is not a rectangle
+                case "c", "v", "y" -> subpathIsRectangle = false;
                 case "re" -> {
                     if (operands.size() >= 4 && pendingRectangles.size() < MAX_PENDING_RECTANGLES
                             && operands.stream().allMatch(o -> o instanceof org.apache.pdfbox.cos.COSNumber)) {
@@ -474,6 +488,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                     }
                 }
                 case "f", "F", "f*", "B", "B*", "b", "b*" -> {
+                    endSubpath();
                     float[] rgb = pendingRectangles.isEmpty() ? null : nonStrokingRgb();
                     if (rgb != null && getGraphicsState().getNonStrokeAlphaConstant() >= OPAQUE_ALPHA) {
                         for (float[] r : pendingRectangles) {
@@ -485,13 +500,75 @@ public class HighlightingTextStripper extends PDFTextStripper {
                     pendingRectangles.clear();
                 }
                 // Ends a path without painting it (also how a clip is finished)
-                case "n", "S", "s" -> pendingRectangles.clear();
+                case "n", "S", "s" -> {
+                    pendingRectangles.clear();
+                    subpath.clear();
+                    subpathIsRectangle = false;
+                }
                 default -> { }
             }
         } catch (Exception e) {
             // Background tracking is best-effort: without it text is judged on white.
             pendingRectangles.clear();
+            subpath.clear();
+            subpathIsRectangle = false;
         }
+    }
+
+    private void addSubpathPoint(List<COSBase> operands) {
+        if (operands.size() < 2 || !(operands.get(0) instanceof org.apache.pdfbox.cos.COSNumber x)
+                || !(operands.get(1) instanceof org.apache.pdfbox.cos.COSNumber y)) {
+            subpathIsRectangle = false;
+            return;
+        }
+        if (subpath.isEmpty()) {
+            subpathIsRectangle = true;
+        }
+        // A rectangle has four corners, plus a fifth that returns to the start
+        if (subpath.size() >= 5) {
+            subpathIsRectangle = false;
+            return;
+        }
+        java.awt.geom.Point2D.Float point = getGraphicsState().getCurrentTransformationMatrix()
+                .transformPoint(x.floatValue(), y.floatValue());
+        subpath.add(new float[] {point.x, point.y});
+    }
+
+    /** Ends the m/l subpath, keeping it as a rectangle if its corners are axis-aligned. */
+    private void endSubpath() {
+        try {
+            int count = subpath.size();
+            if (subpathIsRectangle && (count == 4 || (count == 5 && sameCorner(subpath.get(0), subpath.get(4))))
+                    && pendingRectangles.size() < MAX_PENDING_RECTANGLES) {
+                float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
+                float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+                for (float[] p : subpath) {
+                    minX = Math.min(minX, p[0]);
+                    maxX = Math.max(maxX, p[0]);
+                    minY = Math.min(minY, p[1]);
+                    maxY = Math.max(maxY, p[1]);
+                }
+                boolean corners = true;
+                for (int i = 0; i < 4; i++) {
+                    float[] p = subpath.get(i);
+                    corners &= (near(p[0], minX) || near(p[0], maxX)) && (near(p[1], minY) || near(p[1], maxY));
+                }
+                if (corners && maxX > minX && maxY > minY) {
+                    pendingRectangles.add(new float[] {minX, minY, maxX, maxY});
+                }
+            }
+        } finally {
+            subpath.clear();
+            subpathIsRectangle = false;
+        }
+    }
+
+    private static boolean near(float a, float b) {
+        return Math.abs(a - b) < 0.5f;
+    }
+
+    private static boolean sameCorner(float[] a, float[] b) {
+        return near(a[0], b[0]) && near(a[1], b[1]);
     }
 
     /** The colour of the latest filled rectangle under the glyph, if any was drawn before it. */

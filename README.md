@@ -37,6 +37,7 @@ The benchmark in [`benchmark/`](benchmark) runs the scanner against generated PD
 | Tuning set | 100% | 0% |
 | Validation | 90.7% | 10.7% |
 | **Holdout** | **84.0%** | **0%** |
+A fourth set, `visual` (22 malicious, 31 benign), tests only the colour checks: near-white text, text the same colour as its banner, and ordinary look-alikes such as white headings on dark banners and light-grey captions. Its payloads match no rule, so only the visual check can catch them. It scores 100% caught and 0% wrongly flagged. The version before the colour checks was added scored 27.3% and 61.3%.
 
 **Known gaps:**
 - Rewording defeats fixed rules; that is what the optional AI check is for.
@@ -119,5 +120,5 @@ Then, in another terminal:
 ```bash
 cd benchmark
 npm install                            # only needed to regenerate the PDFs
-CORPUS=holdout node run.mjs            # or: corpus, validation
+CORPUS=holdout node run.mjs            # or: corpus, validation, visual
 ```
