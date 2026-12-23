@@ -56,3 +56,52 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # Starts the real backend and scans the benchmark PDFs, failing if detection
+  # drops or false positives rise against benchmark/baselines.json. Unit tests
+  # cannot see this: a rule or colour-check change can pass every one of them
+  # and still stop catching, or start flagging, whole families of documents.
+  benchmark:
+    name: Benchmark (detection regression)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build backend
+        working-directory: backend
+        run: ./mvnw --batch-mode package -DskipTests
+
+      # No Gemini key and no Tesseract here: only the deterministic layers run,
+      # which is what the baselines measure. The rate limit is raised because
+      # the benchmark sends several hundred requests from one address.
+      - name: Start backend
+        run: |
+          java -jar backend/target/backend-*.jar --app.scan.rate-limit-rpm=100000 > backend.log 2>&1 &
+          for i in $(seq 60); do
+            curl -sf http://localhost:8080/api/rules > /dev/null && exit 0
+            sleep 1
+          done
+          echo "Backend did not start"; cat backend.log; exit 1
+
+      - name: Run benchmark sets
+        working-directory: benchmark
+        run: |
+          status=0
+          for set in corpus validation holdout visual; do
+            CORPUS=$set node run.mjs --check || status=1
+          done
+          exit $status
+
+      - name: Backend log
+        if: failure()
+        run: cat backend.log

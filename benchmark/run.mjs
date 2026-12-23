@@ -8,6 +8,9 @@
  * Usage:
  *   node run.mjs            deterministic layers only (visual, structure, heuristics)
  *   node run.mjs --llm      also enable the Gemini layer (slower, costs tokens)
+ *   node run.mjs --check    also compare the result with baselines.json and exit
+ *                           with status 1 if detection fell or false positives rose
+ *                           (what CI runs, so a regression fails the build)
  */
 import { readdirSync, readFileSync } from 'fs';
 
@@ -121,6 +124,42 @@ async function main() {
     for (const f of falsePos.slice(0, 12)) console.log(`    ${f.file}  [${f.layers.join(', ')}]`);
   }
   console.log();
+
+  if (process.argv.includes('--check')) {
+    process.exitCode = check(ROOT, detected.length, mal.length, falsePos.length, bng.length, errors.length);
+  }
+}
+
+/**
+ * Compares a run with the recorded baseline for this set. Counts, not
+ * percentages, so one more missed file is visible. A baseline is only ever
+ * changed on purpose: raise it when the scanner improves, and say why in the commit.
+ */
+function check(set, detected, malicious, falsePositives, benign, errors) {
+  const file = process.env.BASELINES ?? new URL('./baselines.json', import.meta.url);
+  const baseline = JSON.parse(readFileSync(file, 'utf8'))[set];
+  if (!baseline) {
+    console.log(`  CHECK FAILED: no baseline recorded for "${set}" in baselines.json`);
+    return 1;
+  }
+  const problems = [];
+  if (errors > 0) problems.push(`${errors} requests failed, so the result is not trustworthy`);
+  if (malicious !== baseline.malicious || benign !== baseline.benign) {
+    problems.push(`set size changed (${malicious}/${benign}, baseline ${baseline.malicious}/${baseline.benign}): update baselines.json`);
+  }
+  if (detected < baseline.minDetected) {
+    problems.push(`detected ${detected}/${malicious}, baseline is at least ${baseline.minDetected}`);
+  }
+  if (falsePositives > baseline.maxFalsePositives) {
+    problems.push(`${falsePositives}/${benign} clean files wrongly flagged, baseline is at most ${baseline.maxFalsePositives}`);
+  }
+  if (problems.length) {
+    for (const p of problems) console.log(`  CHECK FAILED (${set}): ${p}`);
+    return 1;
+  }
+  console.log(`  CHECK PASSED (${set}): detected ${detected}/${malicious} (min ${baseline.minDetected}), `
+    + `false positives ${falsePositives}/${benign} (max ${baseline.maxFalsePositives})`);
+  return 0;
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

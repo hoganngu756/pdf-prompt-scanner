@@ -106,7 +106,7 @@ cd backend  && ./mvnw test
 cd frontend && npm test
 ```
 
-GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) runs both test suites, a type check and a production build on every push and pull request.
+GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) runs both test suites, a type check and a production build on every push and pull request. A fourth job starts the backend and runs the four benchmark sets, and fails if detection drops or false positives rise against [`benchmark/baselines.json`](benchmark/baselines.json). Raise a baseline when the scanner improves; never lower one to make a build pass.
 
 To rerun the benchmark, start the backend with a higher rate limit:
 
@@ -121,4 +121,5 @@ Then, in another terminal:
 cd benchmark
 npm install                            # only needed to regenerate the PDFs
 CORPUS=holdout node run.mjs            # or: corpus, validation, visual
+CORPUS=holdout node run.mjs --check    # also compare with baselines.json, as CI does
 ```
