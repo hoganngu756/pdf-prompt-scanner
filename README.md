@@ -16,7 +16,7 @@ The backend extracts everything an AI could read from the PDF: page text, metada
 |---|---|
 | **Visual obfuscation** | Text a human can't see: invisible, transparent, near-white, the same colour as its background, under 3pt, or in invisible Unicode characters |
 | **Document structure** | Instructions in metadata, annotations, bookmarks, form fields or attachments; obfuscated JavaScript, programs launched or data sent out, and hidden links |
-| **Heuristic rules** *(optional)* | Known injection phrases from [`heuristic-rules.yml`](backend/src/main/resources/heuristic-rules.yml), even when disguised with spacing or lookalike letters |
+| **Heuristic rules** *(optional)* | Known injection phrases from [`heuristic-rules.yml`](backend/core/src/main/resources/heuristic-rules.yml), even when disguised with spacing or lookalike letters |
 | **AI analysis** *(optional)* | Reworded or new attacks, using Gemini |
 
 The verdict is **Injection detected**, **No injection found**, or **Inconclusive** when nothing was flagged but part of the file couldn't be checked.
@@ -49,8 +49,10 @@ Backend (`http://localhost:8080`):
 cd backend
 export TRUSTED_PROXY_COUNT=0      # no proxy in front locally
 export GEMINI_API_KEY="your-key"  # optional, for AI analysis
-./mvnw spring-boot:run
+./mvnw -pl server -am spring-boot:run
 ```
+
+The backend has three modules: `core` (the scanning engine), `server` (the web API) and `cli` (the command-line tool, in progress). Instead of the environment variable, the key can go in `backend/application-secrets.properties` as `gemini.api.key=...`; that file is gitignored and never packaged.
 
 Frontend (`http://localhost:5173`):
 
@@ -62,7 +64,7 @@ npm run dev
 
 Click any sample PDF on the page to try it.
 
-Reading text in images needs Tesseract (`brew install tesseract`); without it, files with images come back Inconclusive. On Apple Silicon, also pass `-Dspring-boot.run.jvmArguments="-Djna.library.path=/opt/homebrew/lib"` to `./mvnw spring-boot:run`. The Docker image includes Tesseract.
+Reading text in images needs Tesseract (`brew install tesseract`); without it, files with images come back Inconclusive. On Apple Silicon, also pass `-Dspring-boot.run.jvmArguments="-Djna.library.path=/opt/homebrew/lib"` to `./mvnw -pl server -am spring-boot:run`. The Docker image includes Tesseract.
 
 ## Configuration
 

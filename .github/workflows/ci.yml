@@ -130,7 +130,7 @@ jobs:
       # the benchmark sends several hundred requests from one address.
       - name: Start backend
         run: |
-          java -jar backend/target/backend-*.jar --app.scan.rate-limit-rpm=100000 > backend.log 2>&1 &
+          java -jar backend/server/target/server-*.jar --app.scan.rate-limit-rpm=100000 > backend.log 2>&1 &
           for i in $(seq 60); do
             curl -sf http://localhost:8080/api/rules > /dev/null && exit 0
             sleep 1

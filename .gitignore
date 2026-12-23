@@ -2,6 +2,7 @@
 # Never commit these. application-secrets.properties holds the Gemini API key; .env holds the frontend's backend URL and any local overrides.
 backend/src/main/resources/application-secrets.properties
 backend/application-secrets.properties
+backend/*/src/main/resources/application-secrets.properties
 .env
 .env.*
 !.env.example

@@ -3,12 +3,18 @@ FROM maven:3.9.6-eclipse-temurin-21 AS build
 WORKDIR /app
 
 # Dependencies resolve in their own layer, so a source-only change does not
-# re-download the world on every image build.
+# re-download the world on every image build. core is this build's own module,
+# not yet built, so it is left out of the download.
 COPY pom.xml .
-RUN mvn -B dependency:go-offline
+COPY core/pom.xml core/
+COPY server/pom.xml server/
+COPY cli/pom.xml cli/
+RUN mvn -B -pl server -am dependency:go-offline -DexcludeGroupIds=com.promptscanner
 
-COPY src ./src
-RUN mvn -B clean package -DskipTests
+# Only the server is built: the image is the web API
+COPY core/src core/src
+COPY server/src server/src
+RUN mvn -B -pl server -am clean package -DskipTests
 
 # Stage 2: runtime with Tesseract for the OCR fallback
 FROM eclipse-temurin:21-jre-jammy
@@ -24,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN useradd --system --create-home --shell /usr/sbin/nologin scanner
 
 # Wildcard so a version bump in pom.xml doesn't silently break the copy.
-COPY --from=build /app/target/backend-*.jar app.jar
+COPY --from=build /app/server/target/server-*.jar app.jar
 
 USER scanner
 

@@ -11,67 +11,39 @@
 	<groupId>com.promptscanner</groupId>
 	<artifactId>backend</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
+	<packaging>pom</packaging>
 	<name>backend</name>
-	<description/>
-	<url/>
-	<licenses>
-		<license/>
-	</licenses>
-	<developers>
-		<developer/>
-	</developers>
-	<scm>
-		<connection/>
-		<developerConnection/>
-		<tag/>
-		<url/>
-	</scm>
+	<description>PDF Prompt Scanner: the scanning engine and the two ways to run it</description>
+
+	<modules>
+		<!-- The scanning engine: extraction, the checks, the verdict -->
+		<module>core</module>
+		<!-- The web API the frontend calls, with the limits a shared server needs -->
+		<module>server</module>
+		<!-- The command-line tool, for scanning on your own machine -->
+		<module>cli</module>
+	</modules>
+
 	<properties>
 		<java.version>21</java.version>
+		<pdfbox.version>3.0.3</pdfbox.version>
+		<tess4j.version>5.13.0</tess4j.version>
 	</properties>
-	<dependencies>
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-webmvc</artifactId>
-		</dependency>
 
-		<!-- RestTemplateBuilder, used for the Gemini call -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-restclient</artifactId>
-		</dependency>
-
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-webmvc-test</artifactId>
-			<scope>test</scope>
-		</dependency>
-
-		<dependency>
-			<groupId>org.apache.pdfbox</groupId>
-			<artifactId>pdfbox</artifactId>
-			<version>3.0.3</version>
-		</dependency>
-
-		<!-- JPA for Database -->
-
-		<!-- SQLite Driver -->
-
-		<!-- Hibernate Community Dialects (for SQLite support) -->
-
-		<!-- Tess4J for OCR -->
-		<dependency>
-			<groupId>net.sourceforge.tess4j</groupId>
-			<artifactId>tess4j</artifactId>
-			<version>5.13.0</version>
-		</dependency>
-	</dependencies>
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>com.promptscanner</groupId>
+				<artifactId>core</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 
 	<build>
-		<!-- The gitignored Gemini key file sits in src/main/resources for local
-		     runs. Packaged, it would ship inside every jar built on a developer's
-		     machine, so it is left out and read from the source tree instead
-		     (see application.properties). -->
+		<!-- The gitignored Gemini key file is read from disk when running locally
+		     (see server's application.properties). It is never packaged: a jar
+		     built on a developer's machine would otherwise carry the key. -->
 		<resources>
 			<resource>
 				<directory>src/main/resources</directory>
@@ -80,12 +52,23 @@
 				</excludes>
 			</resource>
 		</resources>
-		<plugins>
-			<plugin>
-				<groupId>org.springframework.boot</groupId>
-				<artifactId>spring-boot-maven-plugin</artifactId>
-			</plugin>
-		</plugins>
+		<pluginManagement>
+			<plugins>
+				<!-- `./mvnw -pl server -am spring-boot:run` builds core and runs the
+				     server; only the server has an application to run -->
+				<plugin>
+					<groupId>org.springframework.boot</groupId>
+					<artifactId>spring-boot-maven-plugin</artifactId>
+					<executions>
+						<execution>
+							<id>default-cli</id>
+							<configuration>
+								<skip>true</skip>
+							</configuration>
+						</execution>
+					</executions>
+				</plugin>
+			</plugins>
+		</pluginManagement>
 	</build>
-
 </project>
