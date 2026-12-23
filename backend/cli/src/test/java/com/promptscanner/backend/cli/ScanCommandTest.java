@@ -297,17 +297,18 @@ class ScanCommandTest {
     void parsesTheTimeLimit() {
         assertEquals(Duration.ofSeconds(60), ScanCommand.Options.parse(List.of("--time-limit", "60", "a.pdf")).timeLimit());
         assertEquals(Duration.ofSeconds(90), ScanCommand.Options.parse(List.of("--time-limit=90", "a.pdf")).timeLimit());
+        assertEquals(Duration.ZERO, ScanCommand.Options.parse(List.of("--time-limit", "0", "a.pdf")).timeLimit());
         assertEquals(null, ScanCommand.Options.parse(List.of("a.pdf")).timeLimit(), "the default comes from the settings");
     }
 
     @Test
     void rejectsABadTimeLimit() {
-        for (List<String> args : List.of(List.of("--time-limit", "0", "a.pdf"), List.of("--time-limit", "-5", "a.pdf"),
+        for (List<String> args : List.of(List.of("--time-limit", "-5", "a.pdf"),
                 List.of("--time-limit", "soon", "a.pdf"), List.of("--time-limit=1.5", "a.pdf"),
                 List.of("--time-limit", "99999999999999999999", "a.pdf"), List.of("a.pdf", "--time-limit"))) {
             assertThrows(IllegalArgumentException.class, () -> ScanCommand.Options.parse(args), args.toString());
         }
-        Run run = main("--time-limit", "0", "a.pdf");
+        Run run = main("--time-limit", "-1", "a.pdf");
         assertEquals(ScanCommand.EXIT_USAGE, run.exit());
         assertTrue(run.err().contains("--time-limit must be a whole number of seconds"), run.err());
     }
@@ -321,20 +322,16 @@ class ScanCommandTest {
         assertEquals(0, ReflectionTestUtils.getField(scanner, "invisibleTextMaxPages"));
         assertEquals(0, ReflectionTestUtils.getField(scanner, "invisibleTextMaxLineCrops"));
         assertEquals(false, ReflectionTestUtils.getField(scanner, "renderPreviews"));
-        assertEquals(Duration.ofSeconds(300), ReflectionTestUtils.getField(scanner, "ocrTimeLimit"));
-        assertEquals(Duration.ofSeconds(300), ReflectionTestUtils.getField(scanner, "textTimeLimit"));
+        // One deadline for the whole file, in place of the server's few seconds per check
+        assertEquals(Duration.ofSeconds(300), ReflectionTestUtils.getField(scanner, "fileTimeLimit"));
     }
 
     @Test
-    void theTimeLimitReachesEverySlowCheck() {
+    void theTimeLimitReachesTheEngine() {
         try (ConfigurableApplicationContext limited = CliApplication.start(false, "--gemini.api.key=",
                 "--app.scan.time-limit=42s")) {
-            PdfScannerService scanner = limited.getBean(PdfScannerService.class);
-            for (String field : List.of("ocrTimeLimit", "textTimeLimit", "imageSearchTimeLimit", "invisibleTextTimeLimit")) {
-                assertEquals(Duration.ofSeconds(42), ReflectionTestUtils.getField(scanner, field), field);
-            }
             assertEquals(Duration.ofSeconds(42), ReflectionTestUtils.getField(
-                    limited.getBean(com.promptscanner.backend.service.PdfStructureScanner.class), "appearanceTimeLimit"));
+                    limited.getBean(PdfScannerService.class), "fileTimeLimit"));
         }
     }
 
@@ -355,10 +352,9 @@ class ScanCommandTest {
     }
 
     @Test
-    void theTimeLimitIsPassedToTheEngine() {
-        // Through the entry point: a scan with a short limit still completes
-        Run run = main("--time-limit", "5", clean.toString());
-
-        assertEquals(ScanCommand.EXIT_CLEAN, run.exit(), run.err());
+    void scansWithAShortLimitOrNone() {
+        // Through the entry point, as a user runs it
+        assertEquals(ScanCommand.EXIT_CLEAN, main("--time-limit", "5", clean.toString()).exit());
+        assertEquals(ScanCommand.EXIT_CLEAN, main("--time-limit", "0", clean.toString()).exit());
     }
 }

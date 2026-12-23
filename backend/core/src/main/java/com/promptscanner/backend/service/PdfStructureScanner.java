@@ -80,6 +80,10 @@ public class PdfStructureScanner {
     private static final int MAX_APPEARANCES = 200;
     @Value("${app.scan.appearance-time-limit:10s}")
     private java.time.Duration appearanceTimeLimit = java.time.Duration.ofSeconds(10);
+
+    java.time.Duration appearanceTimeLimit() {
+        return appearanceTimeLimit;
+    }
     private static final int MAX_ATTACHMENTS = 50;
     private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
     private static final int MAX_NAME_TREE_NODES = 1_000;
@@ -130,6 +134,11 @@ public class PdfStructureScanner {
                                 List<TextSection> sections) {}
 
     public StructureData scan(PDDocument document) {
+        return scan(document, appearanceTimeLimit);
+    }
+
+    /** @param appearanceTimeLimit time for reading the text annotations draw */
+    public StructureData scan(PDDocument document, java.time.Duration appearanceTimeLimit) {
         RecoveredText recovered = new RecoveredText();
         List<Finding> findings = new ArrayList<>();
         List<String> limitations = new ArrayList<>();
@@ -142,7 +151,8 @@ public class PdfStructureScanner {
         collectActiveContent(document, findings, scripts);
         collectPageActions(document, findings, scripts);
         List<PDComplexFileSpecification> annotationAttachments = new ArrayList<>();
-        collectAnnotations(document, recovered, findings, annotationAttachments, limitations, scripts, budget);
+        collectAnnotations(document, recovered, findings, annotationAttachments, limitations, scripts, budget,
+                appearanceTimeLimit);
         collectOutline(document, recovered, findings, limitations, scripts, budget);
         scripts.report(findings, limitations);
         collectFormFieldValues(document, recovered, findings, limitations, budget);
@@ -443,7 +453,7 @@ public class PdfStructureScanner {
      */
     private void collectAnnotations(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                     List<PDComplexFileSpecification> attachments, List<String> limitations,
-                                    Scripts scripts, TextBudget budget) {
+                                    Scripts scripts, TextBudget budget, java.time.Duration appearanceTimeLimit) {
         int walked = 0;
         int withText = 0;
         int appearancesRead = 0;

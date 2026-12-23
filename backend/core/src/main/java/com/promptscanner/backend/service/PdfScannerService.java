@@ -98,6 +98,14 @@ public class PdfScannerService {
     @Value("${ocr.tessdata.path:}")
     private String tessDataPath;
 
+    /**
+     * One deadline for the whole file, shared by every check, in place of the
+     * limits per check; zero for no limit. Unset on the server, where each check
+     * keeps its own limit so a slow one cannot starve the rest.
+     */
+    @Value("${app.scan.time-limit:#{null}}")
+    private Duration fileTimeLimit;
+
     /** Pages a document may have; 0 for no limit. */
     @Value("${app.scan.max-pages:50}")
     private int maxPages;
@@ -206,9 +214,10 @@ public class PdfScannerService {
             }
 
             List<String> limitations = new ArrayList<>();
+            ScanTime time = fileTimeLimit == null ? ScanTime.perCheck() : ScanTime.shared(fileTimeLimit);
 
             HighlightingTextStripper stripper = new HighlightingTextStripper(highlightPatterns,
-                    new OperatorBudget(textTimeLimit));
+                    new OperatorBudget(time.forCheck(textTimeLimit)));
             stripper.setSortByPosition(true);
             String extractedText = bounded(stripper.getText(document), MAX_PAGE_TEXT_CHARS,
                     "Page text", limitations);
@@ -227,7 +236,8 @@ public class PdfScannerService {
             List<HighlightingTextStripper.InvisibleLine> invisible = stripper.getInvisibleLines();
             if (!invisible.isEmpty()) {
                 InvisibleTextCheck.Result compared =
-                        new InvisibleTextCheck(previewRenderer, wordReader, lineReader, invisibleTextTimeLimit,
+                        new InvisibleTextCheck(previewRenderer, wordReader, lineReader,
+                                time.forCheck(invisibleTextTimeLimit),
                                 invisibleTextMaxPages, invisibleTextMaxLineCrops).compare(document, invisible);
                 stripper.reportInvisibleLines(line -> compared.copies().contains(line)
                         || compared.rough().contains(line) || compared.unchecked().contains(line));
@@ -250,7 +260,8 @@ public class PdfScannerService {
 
             // Metadata, annotations and bookmarks never appear in the page content
             // stream, so they are recovered separately and appended below.
-            PdfStructureScanner.StructureData structure = pdfStructureScanner.scan(document);
+            PdfStructureScanner.StructureData structure = pdfStructureScanner.scan(document,
+                    time.forCheck(pdfStructureScanner.appearanceTimeLimit()));
             if (!structure.hiddenText().isBlank()) {
                 extractedText += "\n\n--- DOCUMENT METADATA & ANNOTATIONS ---\n"
                         + bounded(structure.hiddenText(), MAX_SURFACE_TEXT_CHARS,
@@ -260,7 +271,7 @@ public class PdfScannerService {
             limitations.addAll(structure.limitations());
             sections.addAll(structure.sections());
 
-            OcrResult ocr = runOcr(document);
+            OcrResult ocr = runOcr(document, time);
             limitations.addAll(ocr.limitations());
             sections.addAll(ocr.sections());
             String ocrText = ocr.text();
@@ -360,17 +371,30 @@ public class PdfScannerService {
      * with a 500.
      */
     OcrResult runOcr(PDDocument document) {
-        OcrPass pass = new OcrPass(java.time.Instant.now().plus(ocrTimeLimit));
+        return runOcr(document, ScanTime.perCheck());
+    }
+
+    OcrResult runOcr(PDDocument document, ScanTime time) {
+        OcrPass pass = new OcrPass(java.time.Instant.now().plus(time.forCheck(ocrTimeLimit)));
         // Shared across pages, so an image repeated on every page is read once
         Set<COSBase> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         int incompletePages = 0;
-        OperatorBudget budget = new OperatorBudget(imageSearchTimeLimit);
+        OperatorBudget budget = new OperatorBudget(time.forCheck(imageSearchTimeLimit));
+        // With its own limit, the search does not count the time OCR takes. Sharing
+        // the file's deadline, it does, or the two together could run past it.
+        boolean shared = time.isShared();
 
         for (int i = 0; i < document.getNumberOfPages(); i++) {
             int pageNumber = i + 1;
             try {
                 if (!PageImageFinder.forEachImage(document.getPage(i), seen, budget,
-                        image -> budget.excluding(() -> pass.offer(image, pageNumber)))) {
+                        image -> {
+                            if (shared) {
+                                pass.offer(image, pageNumber);
+                            } else {
+                                budget.excluding(() -> pass.offer(image, pageNumber));
+                            }
+                        })) {
                     log.warn("Image search on page {} exceeded the content stream budget.", i + 1);
                     incompletePages++;
                 }

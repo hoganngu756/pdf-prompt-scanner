@@ -36,10 +36,9 @@ final class ScanCommand {
               --json        Print the results as a JSON array, one entry per file:
                             the web API's response with the file name added.
               --time-limit SECONDS
-                            How long each slow check (text extraction, reading
-                            text in images, comparing invisible text with the
-                            page) may run on one file. Default 300. A file that
-                            needs longer is reported as inconclusive.
+                            How long one file's scan may take. Default 300; 0 for
+                            no limit. A file that needs longer is reported as
+                            inconclusive, with what was not examined.
               -v, --verbose Log what the scanner is doing.
               -h, --help    Show this help.
               --            Treat everything after this as a file name.
@@ -107,11 +106,11 @@ final class ScanCommand {
             try {
                 seconds = Long.parseLong(value);
             } catch (NumberFormatException e) {
-                seconds = 0;
+                seconds = -1;
             }
-            if (seconds < 1 || seconds > MAX_TIME_LIMIT_SECONDS) {
-                throw new IllegalArgumentException("--time-limit must be a whole number of seconds from 1 to "
-                        + MAX_TIME_LIMIT_SECONDS + ", not " + Terminal.safe(value) + ".");
+            if (seconds < 0 || seconds > MAX_TIME_LIMIT_SECONDS) {
+                throw new IllegalArgumentException("--time-limit must be a whole number of seconds from 0 (no "
+                        + "limit) to " + MAX_TIME_LIMIT_SECONDS + ", not " + Terminal.safe(value) + ".");
             }
             return Duration.ofSeconds(seconds);
         }

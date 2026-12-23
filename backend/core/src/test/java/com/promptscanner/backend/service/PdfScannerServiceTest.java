@@ -553,6 +553,44 @@ class PdfScannerServiceTest {
     }
 
     @Test
+    void aSharedDeadlineReplacesTheLimitsPerCheck() throws IOException {
+        // As the command-line tool runs it: with no limit for the file, the
+        // checks' own limits (here none at all) do not apply
+        ReflectionTestUtils.setField(service, "maxPages", 50);
+        ReflectionTestUtils.setField(service, "textTimeLimit", Duration.ZERO);
+        ReflectionTestUtils.setField(service, "invisibleTextTimeLimit", Duration.ZERO);
+        ReflectionTestUtils.setField(service, "fileTimeLimit", Duration.ZERO);
+        pageReads("Quarterly results for 2024");
+        cropReads("Quarterly results for 2024");
+
+        PdfScannerService.PdfData data = service.processPdf(pdfWithInvisibleLine("Quarterly results for 2024"),
+                List.of());
+
+        assertTrue(data.limitations().isEmpty(), data.limitations().toString());
+    }
+
+    @Test
+    void aFileOutOfTimeIsInconclusive() throws IOException {
+        ReflectionTestUtils.setField(service, "maxPages", 50);
+        ReflectionTestUtils.setField(service, "fileTimeLimit", Duration.ofNanos(1));
+
+        PdfScannerService.PdfData data = service.processPdf(pdfWithWhiteText(), List.of());
+
+        assertTrue(data.limitations().stream().anyMatch(l -> l.contains("not fully extracted")),
+                data.limitations().toString());
+    }
+
+    @Test
+    void ocrOutOfTheFilesTimeReadsNothingMore() throws IOException {
+        ocrWith(image -> "x");
+        try (PDDocument doc = documentWithImages(3)) {
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.shared(Duration.ofNanos(1)));
+
+            assertFalse(result.limitations().isEmpty(), "the images not read are reported");
+        }
+    }
+
+    @Test
     void anImageOcrStoppedAtTheTimeLimitCountsAsNotRead() throws IOException {
         ocrWith(image -> {
             throw new TesseractPool.OutOfTime();
