@@ -276,6 +276,23 @@ class PdfStructureScannerTest {
     }
 
     @Test
+    void scan_DoesNotFlagAHiddenCopyOfAVisibleLink() throws IOException {
+        // Regression: Word leaves zero-size copies of ordinary links behind (a
+        // CISA report), and a copy of a link the reader can see hides nothing.
+        // The hidden copy comes first here, so the decision waits for the whole document.
+        PDAnnotationLink zeroSize = link("https://csrc.example/sp-800-218", new PDRectangle(0, 792, 0, 0));
+        PDAnnotationLink visible = link("https://csrc.example/sp-800-218", VISIBLE);
+        PDAnnotationLink onlyHidden = link("https://elsewhere.example/", new PDRectangle(0, 792, 0, 0));
+
+        try (PDDocument doc = documentWithAnnotations(List.of(zeroSize, visible, onlyHidden))) {
+            List<Finding> findings = scanner.scan(doc).findings();
+
+            assertEquals(1, findings.size());
+            assertEquals("https://elsewhere.example/", findings.get(0).quote());
+        }
+    }
+
+    @Test
     void scan_FlagsAnnotationActionsChainedFromALink() throws IOException {
         PDAnnotationLink link = link("https://example.com", VISIBLE);
         COSDictionary uriAction = (COSDictionary) link.getCOSObject().getDictionaryObject(COSName.A);
