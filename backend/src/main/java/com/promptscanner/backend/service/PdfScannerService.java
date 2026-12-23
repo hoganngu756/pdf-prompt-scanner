@@ -39,8 +39,16 @@ public class PdfScannerService {
 
     private static final Logger log = LoggerFactory.getLogger(PdfScannerService.class);
 
-    private static final int MAX_OCR_PAGES = 5;
-    private static final int MAX_OCR_IMAGES = 10;
+    /**
+     * OCR reads images in document order until this time is spent or this many
+     * are read, whichever comes first. A fixed cap of the first 10 images on the
+     * first 5 pages left most real papers Inconclusive: a figure is often made of
+     * dozens of images, and the 11th was never read.
+     */
+    private Duration ocrTimeLimit = Duration.ofSeconds(20);
+    private int maxOcrImages = 400;
+    /** An image narrower or shorter than this cannot hold a legible character. */
+    static final int MIN_TEXT_IMAGE_SIDE = 8;
     /** Time allowed for finding images across the document, not counting OCR itself. */
     private static final Duration IMAGE_SEARCH_TIME_LIMIT = Duration.ofSeconds(10);
 
@@ -325,18 +333,17 @@ public class PdfScannerService {
      * with a 500.
      */
     OcrResult runOcr(PDDocument document) {
-        OcrPass pass = new OcrPass();
+        OcrPass pass = new OcrPass(java.time.Instant.now().plus(ocrTimeLimit));
         // Shared across pages, so an image repeated on every page is read once
         Set<COSBase> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         int incompletePages = 0;
         OperatorBudget budget = new OperatorBudget(IMAGE_SEARCH_TIME_LIMIT);
 
         for (int i = 0; i < document.getNumberOfPages(); i++) {
-            boolean eligiblePage = i < MAX_OCR_PAGES;
             int pageNumber = i + 1;
             try {
                 if (!PageImageFinder.forEachImage(document.getPage(i), seen, budget,
-                        image -> budget.excluding(() -> pass.offer(image, eligiblePage, pageNumber)))) {
+                        image -> budget.excluding(() -> pass.offer(image, pageNumber)))) {
                     log.warn("Image search on page {} exceeded the content stream budget.", i + 1);
                     incompletePages++;
                 }
@@ -361,12 +368,13 @@ public class PdfScannerService {
                     "OCR is unavailable on this server, so text inside %,d of %,d images was not examined.",
                     totalImages - (attempted - failed), totalImages));
         } else {
-            int skipped = totalImages - oversized - attempted;
+            int skipped = totalImages - oversized - pass.tooSmall - attempted;
             if (skipped > 0) {
                 log.info("OCR limited to {} of {} images.", attempted, totalImages);
                 limitations.add(String.format(
-                        "OCR covered only %,d of %,d images (the first %,d images on the first %,d pages).",
-                        attempted, totalImages, MAX_OCR_IMAGES, MAX_OCR_PAGES));
+                        "OCR read %,d of %,d images before reaching its limit, so text inside the other %,d "
+                                + "was not examined.",
+                        attempted, totalImages - pass.tooSmall, skipped));
             }
             if (failed > 0) {
                 limitations.add(String.format(
@@ -391,13 +399,20 @@ public class PdfScannerService {
     private final class OcrPass {
         final StringBuilder text = new StringBuilder();
         final List<TextSection> sections = new ArrayList<>();
+        final java.time.Instant deadline;
         int total;
         int attempted;
         int failed;
         int oversized;
+        /** Too small to hold a character: plot markers, rules, 1x1 spacers. Not a gap in coverage. */
+        int tooSmall;
         boolean unavailable;
 
-        void offer(PDImage image, boolean eligiblePage, int pageNumber) {
+        OcrPass(java.time.Instant deadline) {
+            this.deadline = deadline;
+        }
+
+        void offer(PDImage image, int pageNumber) {
             total++;
             // Checked before decoding, and before the caps: an image this size is
             // never read, wherever it sits, and the report should say why.
@@ -405,7 +420,11 @@ public class PdfScannerService {
                 oversized++;
                 return;
             }
-            if (unavailable || !eligiblePage || attempted >= MAX_OCR_IMAGES) {
+            if (image.getWidth() < MIN_TEXT_IMAGE_SIDE || image.getHeight() < MIN_TEXT_IMAGE_SIDE) {
+                tooSmall++;
+                return;
+            }
+            if (unavailable || attempted >= maxOcrImages || java.time.Instant.now().isAfter(deadline)) {
                 return;
             }
             attempted++;

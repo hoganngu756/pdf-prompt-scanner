@@ -184,7 +184,7 @@ class PdfScannerServiceTest {
             try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
                 for (int i = 0; i < count; i++) {
                     PDImageXObject image = LosslessFactory.createFromImage(
-                            doc, new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB));
+                            doc, new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB));
                     cs.drawImage(image, 10 + i * 10, 10, 8, 8);
                 }
             }
@@ -360,26 +360,63 @@ class PdfScannerServiceTest {
     }
 
     @Test
-    void imagesPastThePageCapAreReportedNotSilentlySkipped() throws IOException {
-        // Regression: OCR stopped after page 5 with only a log line, so a payload in
-        // an image on page 6 came back "clean".
-        ocrWith(image -> "x");
+    void readsImagesOnEveryPage() throws IOException {
+        // Regression: only the first 5 pages were read, which left most real
+        // papers Inconclusive
+        List<String> read = new ArrayList<>();
+        ocrWith(image -> {
+            read.add("x");
+            return "x";
+        });
         try (PDDocument doc = documentWithImages(1, 1, 1, 1, 1, 1, 1)) {
-            List<String> limitations = service.runOcr(doc).limitations();
-
-            assertEquals(1, limitations.size());
-            assertTrue(limitations.get(0).contains("5 of 7 images"), limitations.get(0));
+            assertTrue(service.runOcr(doc).limitations().isEmpty());
+            assertEquals(7, read.size());
         }
     }
 
     @Test
     void imagesPastTheImageCapAreReported() throws IOException {
         ocrWith(image -> "x");
+        ReflectionTestUtils.setField(service, "maxOcrImages", 10);
         try (PDDocument doc = documentWithImages(12)) {
             List<String> limitations = service.runOcr(doc).limitations();
 
             assertEquals(1, limitations.size());
-            assertTrue(limitations.get(0).contains("10 of 12 images"), limitations.get(0));
+            assertTrue(limitations.get(0).contains("read 10 of 12 images"), limitations.get(0));
+        }
+    }
+
+    @Test
+    void imagesPastTheTimeLimitAreReported() throws IOException {
+        ocrWith(image -> "x");
+        ReflectionTestUtils.setField(service, "ocrTimeLimit", Duration.ZERO);
+        try (PDDocument doc = documentWithImages(3)) {
+            List<String> limitations = service.runOcr(doc).limitations();
+
+            assertEquals(1, limitations.size());
+            assertTrue(limitations.get(0).contains("read 0 of 3 images"), limitations.get(0));
+        }
+    }
+
+    @Test
+    void imagesTooSmallToHoldTextAreNotReadOrReported() throws IOException {
+        // A 1x1 spacer or a plot marker cannot carry a character
+        List<String> read = new ArrayList<>();
+        ocrWith(image -> {
+            read.add("x");
+            return "x";
+        });
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                for (int[] size : new int[][] {{1, 1}, {4, 200}, {200, 7}}) {
+                    cs.drawImage(LosslessFactory.createFromImage(doc,
+                            new BufferedImage(size[0], size[1], BufferedImage.TYPE_INT_RGB)), 10, 10, 8, 8);
+                }
+            }
+            assertTrue(service.runOcr(doc).limitations().isEmpty());
+            assertTrue(read.isEmpty());
         }
     }
 
@@ -467,7 +504,7 @@ class PdfScannerServiceTest {
     }
 
     private static PDImageXObject smallImage(PDDocument doc) throws IOException {
-        return LosslessFactory.createFromImage(doc, new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB));
+        return LosslessFactory.createFromImage(doc, new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB));
     }
 
     private static int[] countingOcr(PdfScannerServiceTest test) {
@@ -519,11 +556,11 @@ class PdfScannerServiceTest {
             PDPage page = new PDPage();
             doc.addPage(page);
             COSDictionary params = new COSDictionary();
-            params.setInt(COSName.W, 4);
-            params.setInt(COSName.H, 4);
+            params.setInt(COSName.W, 16);
+            params.setInt(COSName.H, 16);
             params.setInt(COSName.BPC, 8);
             params.setItem(COSName.CS, COSName.G);
-            PDInlineImage inline = new PDInlineImage(params, new byte[16], page.getResources());
+            PDInlineImage inline = new PDInlineImage(params, new byte[256], page.getResources());
             try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
                 cs.drawImage(inline, 10, 10, 10, 10);
             }
