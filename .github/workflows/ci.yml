@@ -21,6 +21,28 @@ jobs:
           distribution: temurin
           cache: maven
 
+      # The wrapper downloads Maven itself, once, with no retry, and setup-java's
+      # cache only holds dependencies. Maven Central intermittently refuses that
+      # download from GitHub's runners (two jobs of one run, seconds apart: one
+      # passed, one failed after 0.25s). So the download is cached, keyed on the
+      # pinned Maven version, and retried with a growing pause when it is needed.
+      - name: Cache Maven wrapper
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
+
+      - name: Download Maven (with retries)
+        working-directory: backend
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ./mvnw --batch-mode --version && exit 0
+            echo "Maven download failed (attempt $attempt of 5); retrying"
+            sleep $((attempt * 10))
+          done
+          echo "Could not download Maven from Maven Central"
+          exit 1
+
       # The "test" profile blanks the Gemini key so no test can call the real API,
       # and raises the rate limits, since bucket state is shared across the cached
       # Spring context. The service is stateless — there is no database involved.
@@ -72,6 +94,28 @@ jobs:
           java-version: '21'
           distribution: temurin
           cache: maven
+
+      # The wrapper downloads Maven itself, once, with no retry, and setup-java's
+      # cache only holds dependencies. Maven Central intermittently refuses that
+      # download from GitHub's runners (two jobs of one run, seconds apart: one
+      # passed, one failed after 0.25s). So the download is cached, keyed on the
+      # pinned Maven version, and retried with a growing pause when it is needed.
+      - name: Cache Maven wrapper
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper
+          key: maven-wrapper-${{ hashFiles('backend/.mvn/wrapper/maven-wrapper.properties') }}
+
+      - name: Download Maven (with retries)
+        working-directory: backend
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ./mvnw --batch-mode --version && exit 0
+            echo "Maven download failed (attempt $attempt of 5); retrying"
+            sleep $((attempt * 10))
+          done
+          echo "Could not download Maven from Maven Central"
+          exit 1
 
       - uses: actions/setup-node@v4
         with:
