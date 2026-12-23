@@ -68,6 +68,11 @@ final class OperatorBudget {
         return clock.getAsLong() - startedAt >= timeLimitNanos;
     }
 
+    /** Time left before {@link #isOutOfTime()}, never negative. */
+    Duration remaining() {
+        return Duration.ofNanos(Math.max(0, timeLimitNanos - (clock.getAsLong() - startedAt)));
+    }
+
     /**
      * Runs work that is bounded by its own limits, such as OCR on an image,
      * without counting the time it takes against this budget.

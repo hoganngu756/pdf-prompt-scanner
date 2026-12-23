@@ -192,8 +192,15 @@ class PdfScannerServiceTest {
         return doc;
     }
 
-    private void ocrWith(PdfScannerService.OcrEngine engine) {
-        ReflectionTestUtils.setField(service, "ocrEngine", engine);
+    /** OCR that reads each image with {@code read}, whatever time it is given. */
+    @FunctionalInterface
+    private interface ImageOcr {
+        String read(BufferedImage image) throws Exception;
+    }
+
+    private void ocrWith(ImageOcr read) {
+        ReflectionTestUtils.setField(service, "ocrEngine",
+                (PdfScannerService.OcrEngine) (image, timeLeft) -> read.read(image));
     }
 
     /** One line of invisible (Tr 3) text at 72,700, as a scan's OCR layer would carry it. */
@@ -217,7 +224,7 @@ class PdfScannerServiceTest {
 
     /** Reads the given words where the line is drawn: 72pt across, 92pt down from the top. */
     private void pageReads(String words) {
-        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) image -> {
+        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) (image, timeLeft) -> {
             float scale = image.getWidth() / 612f;
             return List.of(new InvisibleTextCheck.OcrWord(words, new java.awt.Rectangle(
                     Math.round(72 * scale), Math.round(83 * scale), Math.round(150 * scale), Math.round(10 * scale))));
@@ -226,7 +233,7 @@ class PdfScannerServiceTest {
     }
 
     private void cropReads(String line) {
-        ReflectionTestUtils.setField(service, "lineReader", (InvisibleTextCheck.LineReader) crop -> line);
+        ReflectionTestUtils.setField(service, "lineReader", (InvisibleTextCheck.LineReader) (crop, timeLeft) -> line);
     }
 
     @Test
@@ -256,7 +263,7 @@ class PdfScannerServiceTest {
     void readsALineOnItsOwnWhenThePageReadMissedIt() throws IOException {
         // Figure labels boxed in by borders are skipped by OCR's layout analysis
         ReflectionTestUtils.setField(service, "maxPages", 50);
-        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) image -> List.of());
+        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) (image, timeLeft) -> List.of());
         cropReads("Transformer Encoder");
 
         PdfScannerService.PdfData data = service.processPdf(pdfWithInvisibleLine("Transformer Encoder"), List.of());
@@ -307,10 +314,10 @@ class PdfScannerServiceTest {
     @Test
     void invisibleTextIsReportedWhenOcrIsUnavailable() throws IOException {
         ReflectionTestUtils.setField(service, "maxPages", 50);
-        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) image -> {
+        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) (image, timeLeft) -> {
             throw new UnsatisfiedLinkError("no tesseract");
         });
-        ReflectionTestUtils.setField(service, "lineReader", (InvisibleTextCheck.LineReader) crop -> {
+        ReflectionTestUtils.setField(service, "lineReader", (InvisibleTextCheck.LineReader) (crop, timeLeft) -> {
             throw new UnsatisfiedLinkError("no tesseract");
         });
 
@@ -395,6 +402,33 @@ class PdfScannerServiceTest {
 
             assertEquals(1, limitations.size());
             assertTrue(limitations.get(0).contains("read 0 of 3 images"), limitations.get(0));
+        }
+    }
+
+    @Test
+    void invisibleTextLeftUncheckedAtTheTimeLimitIsStillReported() throws IOException {
+        ReflectionTestUtils.setField(service, "maxPages", 50);
+        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) (image, timeLeft) -> {
+            throw new TesseractPool.OutOfTime();
+        });
+        cropReads("Quarterly results for 2024");
+
+        PdfScannerService.PdfData data = service.processPdf(pdfWithInvisibleLine("Quarterly results for 2024"),
+                List.of());
+
+        assertEquals(1, data.visualObfuscationFindings().size(), data.limitations().toString());
+    }
+
+    @Test
+    void anImageOcrStoppedAtTheTimeLimitCountsAsNotRead() throws IOException {
+        ocrWith(image -> {
+            throw new TesseractPool.OutOfTime();
+        });
+        try (PDDocument doc = documentWithImages(2)) {
+            PdfScannerService.OcrResult result = service.runOcr(doc);
+
+            assertEquals(1, result.limitations().size(), result.limitations().toString());
+            assertTrue(result.limitations().get(0).contains("read 0 of 2 images"), result.limitations().get(0));
         }
     }
 

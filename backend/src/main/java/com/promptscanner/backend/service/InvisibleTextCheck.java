@@ -85,16 +85,20 @@ final class InvisibleTextCheck {
     /** One word read from a drawn page, with its box in pixels. */
     record OcrWord(String text, Rectangle box) {}
 
-    /** Reads the words of a drawn page. A seam so tests don't depend on a native Tesseract. */
+    /**
+     * Reads the words of a drawn page, taking no longer than {@code timeLeft}
+     * ({@link TesseractPool.OutOfTime} otherwise). A seam so tests don't depend on
+     * a native Tesseract.
+     */
     @FunctionalInterface
     interface WordReader {
-        List<OcrWord> read(BufferedImage image) throws Exception;
+        List<OcrWord> read(BufferedImage image, Duration timeLeft) throws Exception;
     }
 
-    /** Reads a crop holding a single line of text. */
+    /** Reads a crop holding a single line of text, within {@code timeLeft}. */
     @FunctionalInterface
     interface LineReader {
-        String read(BufferedImage crop) throws Exception;
+        String read(BufferedImage crop, Duration timeLeft) throws Exception;
     }
 
     private final PdfPreviewRenderer renderer;
@@ -137,7 +141,7 @@ final class InvisibleTextCheck {
                 if (drawn == null) {
                     continue;
                 }
-                List<OcrWord> words = reader.read(drawn.image());
+                List<OcrWord> words = reader.read(drawn.image(), budget.remaining());
                 float scale = drawn.dpi() / 72f;
                 for (HighlightingTextStripper.InvisibleLine line : page.getValue()) {
                     double best = mismatch(line.text(), wordsAround(words, line.box(), scale));
@@ -145,7 +149,7 @@ final class InvisibleTextCheck {
                         crops++;
                         BufferedImage crop = cropAround(drawn.image(), line.box(), scale);
                         if (crop != null) {
-                            best = Math.min(best, mismatch(line.text(), lineReader.read(crop)));
+                            best = Math.min(best, mismatch(line.text(), lineReader.read(crop, budget.remaining())));
                         }
                     }
                     if (best <= MAX_EDIT_SHARE) {
@@ -156,6 +160,10 @@ final class InvisibleTextCheck {
                 }
             } catch (LinkageError e) {
                 log.warn("OCR unavailable; invisible text is reported unchecked: {}", e.toString());
+                break;
+            } catch (TesseractPool.OutOfTime e) {
+                log.info("Invisible text compared on {} of {} pages before the time limit.",
+                        pagesRead - 1, byPage.size());
                 break;
             } catch (Exception e) {
                 log.warn("Could not compare invisible text on page {}: {}", page.getKey() + 1, e.getMessage());

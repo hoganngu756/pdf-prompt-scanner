@@ -9,7 +9,6 @@ import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
-import net.sourceforge.tess4j.Tesseract;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -79,20 +78,17 @@ public class PdfScannerService {
     @Value("${app.scan.max-pages:50}")
     private int maxPages;
 
-    // Use ThreadLocal to cache Tesseract instances across requests safely
-    private ThreadLocal<Tesseract> tesseractThreadLocal;
+    private TesseractPool tesseractPool;
 
     private OcrEngine ocrEngine;
+    /**
+     * Readers for comparing invisible text with the drawn page: one that works
+     * out a whole page's layout (mode 3; mode 6, used for images, reads the page
+     * as one block of text and misses most of a figure), and one that reads a
+     * single line (mode 7).
+     */
     private InvisibleTextCheck.WordReader wordReader;
     private InvisibleTextCheck.LineReader lineReader;
-    /**
-     * Engines for comparing invisible text with the drawn page: one that works
-     * out a whole page's layout (mode 3; the library default, mode 6, reads the
-     * page as one block of text and misses most of a figure), and one that
-     * reads a single line (mode 7).
-     */
-    private ThreadLocal<Tesseract> pageTesseractThreadLocal;
-    private ThreadLocal<Tesseract> lineTesseractThreadLocal;
 
     public PdfScannerService(PdfStructureScanner pdfStructureScanner, PdfPreviewRenderer previewRenderer) {
         this.pdfStructureScanner = pdfStructureScanner;
@@ -126,42 +122,36 @@ public class PdfScannerService {
         Optional<String> dataDir = findTessData(tessDataPath, TESSDATA_DIRS);
         if (dataDir.isEmpty()) {
             log.error("OCR is off: no eng.traineddata in '{}' or the usual directories.", tessDataPath);
-            ocrEngine = image -> {
+            ocrEngine = (image, timeLeft) -> {
                 throw new UnsatisfiedLinkError("Tesseract language data not found");
             };
-            wordReader = image -> {
+            wordReader = (image, timeLeft) -> {
                 throw new UnsatisfiedLinkError("Tesseract language data not found");
             };
-            lineReader = image -> {
+            lineReader = (image, timeLeft) -> {
                 throw new UnsatisfiedLinkError("Tesseract language data not found");
             };
             return;
         }
         log.info("OCR language data: {}", dataDir.get());
-        tesseractThreadLocal = ThreadLocal.withInitial(() -> {
-            Tesseract tesseract = new Tesseract();
-            tesseract.setDatapath(dataDir.get());
-            return tesseract;
-        });
-        ocrEngine = image -> tesseractThreadLocal.get().doOCR(image);
-        pageTesseractThreadLocal = ThreadLocal.withInitial(() -> {
-            Tesseract tesseract = new Tesseract();
-            tesseract.setDatapath(dataDir.get());
-            tesseract.setPageSegMode(net.sourceforge.tess4j.ITessAPI.TessPageSegMode.PSM_AUTO);
-            return tesseract;
-        });
-        wordReader = image -> pageTesseractThreadLocal.get()
-                .getWords(List.of(image), net.sourceforge.tess4j.ITessAPI.TessPageIteratorLevel.RIL_WORD)
-                .stream()
-                .map(word -> new InvisibleTextCheck.OcrWord(word.getText(), word.getBoundingBox()))
-                .toList();
-        lineTesseractThreadLocal = ThreadLocal.withInitial(() -> {
-            Tesseract tesseract = new Tesseract();
-            tesseract.setDatapath(dataDir.get());
-            tesseract.setPageSegMode(net.sourceforge.tess4j.ITessAPI.TessPageSegMode.PSM_SINGLE_LINE);
-            return tesseract;
-        });
-        lineReader = image -> lineTesseractThreadLocal.get().doOCR(image);
+        TesseractPool pool = new TesseractPool(dataDir.get());
+        tesseractPool = pool;
+        ocrEngine = (image, timeLeft) -> pool.with(TesseractPool.SINGLE_BLOCK,
+                engine -> engine.readText(image, timeLeft));
+        wordReader = (image, timeLeft) -> pool.with(net.sourceforge.tess4j.ITessAPI.TessPageSegMode.PSM_AUTO,
+                engine -> engine.readWords(image, timeLeft).stream()
+                        .map(word -> new InvisibleTextCheck.OcrWord(word.text(), word.box()))
+                        .toList());
+        lineReader = (image, timeLeft) -> pool.with(
+                net.sourceforge.tess4j.ITessAPI.TessPageSegMode.PSM_SINGLE_LINE,
+                engine -> engine.readText(image, timeLeft));
+    }
+
+    @jakarta.annotation.PreDestroy
+    void closeOcr() {
+        if (tesseractPool != null) {
+            tesseractPool.close();
+        }
     }
 
     public record PdfData(
@@ -310,10 +300,14 @@ public class PdfScannerService {
         return text.substring(0, max) + "\n\n--- TEXT TRUNCATED AT SCAN LIMIT ---";
     }
 
-    /** Reads text from one image. A seam so tests don't depend on a native Tesseract. */
+    /**
+     * Reads text from one image, taking no longer than {@code timeLeft}
+     * ({@link TesseractPool.OutOfTime} otherwise). A seam so tests don't depend
+     * on a native Tesseract.
+     */
     @FunctionalInterface
     interface OcrEngine {
-        String read(BufferedImage image) throws Exception;
+        String read(BufferedImage image, Duration timeLeft) throws Exception;
     }
 
     /** OCR output plus whatever it could not cover. */
@@ -424,17 +418,21 @@ public class PdfScannerService {
                 tooSmall++;
                 return;
             }
-            if (unavailable || attempted >= maxOcrImages || java.time.Instant.now().isAfter(deadline)) {
+            Duration timeLeft = Duration.between(java.time.Instant.now(), deadline);
+            if (unavailable || attempted >= maxOcrImages || timeLeft.isNegative() || timeLeft.isZero()) {
                 return;
             }
             attempted++;
             try {
-                String read = ocrEngine.read(image.getImage());
+                String read = ocrEngine.read(image.getImage(), timeLeft);
                 text.append(read).append("\n");
                 sections.add(new TextSection("Image on page " + pageNumber, read));
             } catch (LinkageError e) {
                 log.warn("OCR unavailable, continuing without it: {}", e.toString());
                 unavailable = true;
+                attempted--;
+            } catch (TesseractPool.OutOfTime e) {
+                // Stopped partway: the image counts as not read
                 attempted--;
             } catch (Exception e) {
                 // One unreadable image should not abandon the remaining ones
