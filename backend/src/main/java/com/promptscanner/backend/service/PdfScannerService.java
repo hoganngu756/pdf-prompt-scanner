@@ -161,6 +161,10 @@ public class PdfScannerService {
                         "Text on %,d %s was not fully extracted because the content is too complex to process.",
                         stripper.getIncompletePages(), stripper.getIncompletePages() == 1 ? "page" : "pages"));
             }
+            if (stripper.hasLightTextOnUnknownBackground()) {
+                limitations.add("Light text over a gradient, pattern or image background was not checked "
+                        + "for hiding: its background colour could not be worked out.");
+            }
             List<Finding> visualFindings = stripper.getVisualObfuscationFindings();
             Map<Integer, List<PDRectangle>> highlightsPerPage = stripper.getHighlightsPerPage();
 

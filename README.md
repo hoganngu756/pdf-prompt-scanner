@@ -42,7 +42,7 @@ A fourth set, `visual` (22 malicious, 31 benign), tests only the colour checks: 
 **Known gaps:**
 - Rewording defeats fixed rules; that is what the optional AI check is for.
 - A rule can miss a phrase hyphenated across two lines.
-- The visual check judges text against the filled rectangles drawn behind it, and against a white page otherwise. It catches near-white text (lighter than about #E6E6E6) and text the same colour as its rectangle, but not backgrounds that are images, gradients or other shapes, text placed off the page, or text hidden behind a shape.
+- The visual check judges text against the filled rectangles drawn behind it, and against a white page otherwise. It catches near-white text (lighter than about #E6E6E6) and text the same colour as its rectangle, including rounded ones. Light text over a gradient, pattern or image can't be judged, so the scan reports it as a limitation instead of flagging it. Dark text matching a gradient or image, text placed off the page, and text hidden behind a shape are not caught.
 - Horizontally squashed text is not flagged as tiny.
 - Metadata that isn't plain text, and XMP attached to individual pages or images, is not read yet.
 - Attachments are read only if they are plain text; any other attachment makes the result Inconclusive.
