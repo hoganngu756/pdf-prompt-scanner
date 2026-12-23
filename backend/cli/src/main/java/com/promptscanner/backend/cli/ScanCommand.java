@@ -32,6 +32,8 @@ final class ScanCommand {
               --ai          Also ask Gemini to read the text. Needs GEMINI_API_KEY,
                             and sends the document's text to Google.
               --no-rules    Skip the heuristic rules.
+              --json        Print the results as a JSON array, one entry per file:
+                            the web API's response with the file name added.
               -v, --verbose Log what the scanner is doing.
               -h, --help    Show this help.
               --            Treat everything after this as a file name.
@@ -44,12 +46,13 @@ final class ScanCommand {
               64 the command was used wrongly
             """;
 
-    record Options(List<Path> files, boolean ai, boolean rules, boolean verbose, boolean help) {
+    record Options(List<Path> files, boolean ai, boolean rules, boolean json, boolean verbose, boolean help) {
 
         static Options parse(List<String> args) {
             List<Path> files = new ArrayList<>();
             boolean ai = false;
             boolean rules = true;
+            boolean json = false;
             boolean verbose = false;
             boolean help = false;
             boolean optionsEnded = false;
@@ -62,6 +65,7 @@ final class ScanCommand {
                     case "--" -> optionsEnded = true;
                     case "--ai" -> ai = true;
                     case "--no-rules" -> rules = false;
+                    case "--json" -> json = true;
                     case "-v", "--verbose" -> verbose = true;
                     case "-h", "--help" -> help = true;
                     default -> throw new IllegalArgumentException("Unknown option: " + Terminal.safe(arg));
@@ -70,35 +74,34 @@ final class ScanCommand {
             if (!help && files.isEmpty()) {
                 throw new IllegalArgumentException("No files given.");
             }
-            return new Options(List.copyOf(files), ai, rules, verbose, help);
+            return new Options(List.copyOf(files), ai, rules, json, verbose, help);
         }
     }
 
     private final ScanOrchestrationService scanner;
     private final PrintStream err;
-    private final TextReport report;
+    private final Report report;
 
-    ScanCommand(ScanOrchestrationService scanner, PrintStream out, PrintStream err, boolean colour) {
+    ScanCommand(ScanOrchestrationService scanner, Report report, PrintStream err) {
         this.scanner = scanner;
+        this.report = report;
         this.err = err;
-        this.report = new TextReport(out, colour);
     }
 
     /** @return the exit status for the worst result */
     int run(Options options) {
         int worst = EXIT_CLEAN;
-        boolean first = true;
         for (Path file : options.files()) {
-            int status = scan(file, options, first);
-            first = false;
+            int status = scan(file, options);
             if (severity(status) > severity(worst)) {
                 worst = status;
             }
         }
+        report.finish();
         return worst;
     }
 
-    private int scan(Path file, Options options, boolean first) {
+    private int scan(Path file, Options options) {
         String name = file.toString();
         byte[] pdf;
         try {
@@ -118,15 +121,13 @@ final class ScanCommand {
             return failed(name, "the scan failed (" + e.getClass().getSimpleName() + ")"
                     + (options.verbose() ? ": " + e.getMessage() : ". Run with -v for details."));
         }
-        if (!first) {
-            report.separate();
-        }
-        report.print(name, response);
+        report.scanned(name, response);
         return exitCode(response.getVerdict().state());
     }
 
     private int failed(String name, String reason) {
         err.println("promptscanner: " + Terminal.safe(name) + ": " + Terminal.safe(reason));
+        report.failed(name, reason);
         return EXIT_ERROR;
     }
 

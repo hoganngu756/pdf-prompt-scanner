@@ -37,8 +37,9 @@ public class CliApplication {
             return ScanCommand.EXIT_CLEAN;
         }
         boolean colour = out == System.out && System.console() != null && System.getenv("NO_COLOR") == null;
+        Report report = options.json() ? new JsonReport(out) : new TextReport(out, colour);
         try (ConfigurableApplicationContext context = start(options.verbose())) {
-            return new ScanCommand(context.getBean(ScanOrchestrationService.class), out, err, colour)
+            return new ScanCommand(context.getBean(ScanOrchestrationService.class), report, err)
                     .run(options);
         }
     }

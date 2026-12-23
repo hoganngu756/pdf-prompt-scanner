@@ -14,7 +14,7 @@ import java.util.List;
  * through {@link Terminal#safe}, and so do the file name and the findings'
  * descriptions. Only the verdict's fixed wording is printed as it is.
  */
-final class TextReport {
+final class TextReport implements Report {
 
     /** Long enough to judge a quote by, short enough to keep the report readable. */
     static final int MAX_QUOTE_CHARS = 200;
@@ -28,18 +28,28 @@ final class TextReport {
 
     private final PrintStream out;
     private final boolean colour;
+    private boolean printedOne;
 
     TextReport(PrintStream out, boolean colour) {
         this.out = out;
         this.colour = colour;
     }
 
-    /** A blank line between one file's report and the next. */
-    void separate() {
-        out.println();
+    @Override
+    public void failed(String fileName, String reason) {
+        // Already on stderr, which is where a person running it looks for errors
     }
 
-    void print(String fileName, ScanResponse response) {
+    @Override
+    public void finish() {
+    }
+
+    @Override
+    public void scanned(String fileName, ScanResponse response) {
+        if (printedOne) {
+            out.println();
+        }
+        printedOne = true;
         Verdict verdict = response.getVerdict();
         out.println(styled(BOLD, Terminal.safe(fileName) + ": ")
                 + styled(BOLD + colourOf(verdict.state()), verdict.headline()));
