@@ -31,12 +31,12 @@ Rule-based checks only, without AI analysis, on files never used for tuning ([de
 |---|---|---|
 | Holdout set (75 + 75) | 84.0% | 0% |
 | Visual set (22 + 31) | 100% | 0% |
-| Real public documents (36) | n/a | 2.8% (1) |
+| Real public documents (36) | n/a | 0% |
 
 **Known gaps**
 - Reworded attacks get past the fixed rules; that's what AI analysis is for.
 - JavaScript isn't run or analysed. Obfuscated scripts are flagged; any other script makes the result Inconclusive, as it does on most fillable forms.
-- Invisible text is flagged even when it's a searchable copy of what's on the page, such as an OCR layer over a scan.
+- Invisible text is compared with what OCR reads on the page, so a scan's text layer isn't flagged. Without Tesseract it is flagged anyway, and a text layer that garbles the page (logos, dotted contents lines) can still be flagged or make the result Inconclusive.
 - Dark text matching a gradient or image, text placed off the page, and text covered by a shape are not caught.
 - Attachments are read only if they're plain text; any other attachment makes the result Inconclusive.
 

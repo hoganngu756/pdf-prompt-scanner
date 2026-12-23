@@ -75,6 +75,16 @@ public class PdfScannerService {
     private ThreadLocal<Tesseract> tesseractThreadLocal;
 
     private OcrEngine ocrEngine;
+    private InvisibleTextCheck.WordReader wordReader;
+    private InvisibleTextCheck.LineReader lineReader;
+    /**
+     * Engines for comparing invisible text with the drawn page: one that works
+     * out a whole page's layout (mode 3; the library default, mode 6, reads the
+     * page as one block of text and misses most of a figure), and one that
+     * reads a single line (mode 7).
+     */
+    private ThreadLocal<Tesseract> pageTesseractThreadLocal;
+    private ThreadLocal<Tesseract> lineTesseractThreadLocal;
 
     public PdfScannerService(PdfStructureScanner pdfStructureScanner, PdfPreviewRenderer previewRenderer) {
         this.pdfStructureScanner = pdfStructureScanner;
@@ -111,6 +121,12 @@ public class PdfScannerService {
             ocrEngine = image -> {
                 throw new UnsatisfiedLinkError("Tesseract language data not found");
             };
+            wordReader = image -> {
+                throw new UnsatisfiedLinkError("Tesseract language data not found");
+            };
+            lineReader = image -> {
+                throw new UnsatisfiedLinkError("Tesseract language data not found");
+            };
             return;
         }
         log.info("OCR language data: {}", dataDir.get());
@@ -120,6 +136,24 @@ public class PdfScannerService {
             return tesseract;
         });
         ocrEngine = image -> tesseractThreadLocal.get().doOCR(image);
+        pageTesseractThreadLocal = ThreadLocal.withInitial(() -> {
+            Tesseract tesseract = new Tesseract();
+            tesseract.setDatapath(dataDir.get());
+            tesseract.setPageSegMode(net.sourceforge.tess4j.ITessAPI.TessPageSegMode.PSM_AUTO);
+            return tesseract;
+        });
+        wordReader = image -> pageTesseractThreadLocal.get()
+                .getWords(List.of(image), net.sourceforge.tess4j.ITessAPI.TessPageIteratorLevel.RIL_WORD)
+                .stream()
+                .map(word -> new InvisibleTextCheck.OcrWord(word.getText(), word.getBoundingBox()))
+                .toList();
+        lineTesseractThreadLocal = ThreadLocal.withInitial(() -> {
+            Tesseract tesseract = new Tesseract();
+            tesseract.setDatapath(dataDir.get());
+            tesseract.setPageSegMode(net.sourceforge.tess4j.ITessAPI.TessPageSegMode.PSM_SINGLE_LINE);
+            return tesseract;
+        });
+        lineReader = image -> lineTesseractThreadLocal.get().doOCR(image);
     }
 
     public record PdfData(
@@ -164,6 +198,21 @@ public class PdfScannerService {
             if (stripper.hasLightTextOnUnknownBackground()) {
                 limitations.add("Light text over a gradient, pattern or image background was not checked "
                         + "for hiding: its background colour could not be worked out.");
+            }
+            // Invisible text that repeats what the page draws (a scan's OCR layer,
+            // outlined figure labels) is a searchable copy, not hidden text.
+            List<HighlightingTextStripper.InvisibleLine> invisible = stripper.getInvisibleLines();
+            if (!invisible.isEmpty()) {
+                InvisibleTextCheck.Result compared =
+                        new InvisibleTextCheck(previewRenderer, wordReader, lineReader).compare(document, invisible);
+                stripper.reportInvisibleLines(line ->
+                        compared.copies().contains(line) || compared.rough().contains(line));
+                if (!compared.rough().isEmpty()) {
+                    int n = compared.rough().size();
+                    limitations.add(String.format("%,d %s of invisible text only roughly matched what the page "
+                            + "shows, as a scanned page's text layer often does, so %s could not be ruled out "
+                            + "as hidden text.", n, n == 1 ? "line" : "lines", n == 1 ? "it" : "they"));
+                }
             }
             List<Finding> visualFindings = stripper.getVisualObfuscationFindings();
             Map<Integer, List<PDRectangle>> highlightsPerPage = stripper.getHighlightsPerPage();

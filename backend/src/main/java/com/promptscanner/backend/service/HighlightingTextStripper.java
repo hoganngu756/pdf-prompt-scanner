@@ -309,9 +309,13 @@ public class HighlightingTextStripper extends PDFTextStripper {
         // white or transparent payload to a long ordinary line kept the hidden
         // share under the threshold and the payload went unreported.
         Predicate<TextPosition> invisible = invisibleModeGlyphs::contains;
-        Predicate<TextPosition> transparent = transparentGlyphs::contains;
-        Predicate<TextPosition> white = this::isWhite;
-        Predicate<TextPosition> sameAsBackground = this::matchesColouredBackground;
+        // A glyph that is not painted has no colour to judge: its fill is
+        // irrelevant, and judging it made a figure's invisible labels read as
+        // "the same colour as the background" too.
+        Predicate<TextPosition> painted = invisible.negate();
+        Predicate<TextPosition> transparent = painted.and(transparentGlyphs::contains);
+        Predicate<TextPosition> white = painted.and(this::isWhite);
+        Predicate<TextPosition> sameAsBackground = painted.and(this::matchesColouredBackground);
         Predicate<TextPosition> tiny = HighlightingTextStripper::isTiny;
 
         List<String> reasons = new ArrayList<>();
@@ -321,7 +325,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
         // Each mechanism is reported by name so the user learns how it was hidden
         List<Mechanism> mechanisms = List.of(
-                new Mechanism("invisible text rendering mode (Tr 3)", invisible),
+                new Mechanism(INVISIBLE_MODE, invisible),
                 new Mechanism("fully transparent fill", transparent),
                 new Mechanism("white/near-white text", white),
                 new Mechanism("text the same colour as its background", sameAsBackground));
@@ -365,7 +369,15 @@ public class HighlightingTextStripper extends PDFTextStripper {
             // Both lists are serialised into the scan response, so a document made of
             // hidden runs would otherwise amplify a small upload into a multi-megabyte
             // body -- expensive to build, and enough to hang the browser rendering it.
-            if (!trimmedText.isEmpty() && visualObfuscationFindings.size() < MAX_VISUAL_FINDINGS) {
+            boolean onlyInvisible = reasons.size() == 1 && reasons.get(0).equals(INVISIBLE_MODE);
+            if (!trimmedText.isEmpty() && onlyInvisible && !invisibleLinesReported
+                    && invisibleLines.size() < MAX_INVISIBLE_LINES) {
+                List<TextPosition> glyphs = hiddenParts.stream().flatMap(List::stream).toList();
+                invisibleLines.add(new InvisibleLine(currentPageIndex, computeBoundingBox(glyphs), trimmedText,
+                        "Hidden text via " + INVISIBLE_MODE,
+                        glyphs.stream().filter(invisible).map(HighlightingTextStripper::revealedGlyph).toList(),
+                        overlaps(glyphs)));
+            } else if (!trimmedText.isEmpty() && visualObfuscationFindings.size() < MAX_VISUAL_FINDINGS) {
                 visualObfuscationFindings.add(Finding.quoting(
                         "Hidden text via " + String.join(" + ", reasons),
                         "Page " + getCurrentPageNo(),
@@ -476,15 +488,87 @@ public class HighlightingTextStripper extends PDFTextStripper {
     record RevealedGlyph(float x, float baseline, float width, float size, String text) {}
 
     private void reveal(TextPosition tp) {
-        List<RevealedGlyph> glyphs = revealedPerPage.computeIfAbsent(currentPageIndex, k -> new ArrayList<>());
+        addRevealed(currentPageIndex, revealedGlyph(tp));
+    }
+
+    private static RevealedGlyph revealedGlyph(TextPosition tp) {
+        return new RevealedGlyph(tp.getXDirAdj(), tp.getYDirAdj(), tp.getWidthDirAdj(),
+                renderedSize(tp), tp.getUnicode());
+    }
+
+    private void addRevealed(int pageIndex, RevealedGlyph glyph) {
+        List<RevealedGlyph> glyphs = revealedPerPage.computeIfAbsent(pageIndex, k -> new ArrayList<>());
         if (glyphs.size() < MAX_REVEALED_PER_PAGE) {
-            glyphs.add(new RevealedGlyph(tp.getXDirAdj(), tp.getYDirAdj(), tp.getWidthDirAdj(),
-                    renderedSize(tp), tp.getUnicode()));
+            glyphs.add(glyph);
         }
     }
 
     Map<Integer, List<RevealedGlyph>> getRevealedPerPage() {
+        reportInvisibleLines(line -> false);
         return revealedPerPage;
+    }
+
+    /**
+     * A line hidden only by rendering mode 3, held back from the report. Such
+     * text is also how a searchable copy is laid over what the page draws: the
+     * OCR layer of a scan, or figure labels turned into outlines. The caller
+     * can compare it with the page as drawn before it is reported.
+     *
+     * @param box         where it sits, from the top left of the page, in points
+     * @param text        what it says
+     * @param overlapping whether two invisible texts were drawn over each other
+     *                    there, which no OCR layer does: sorted by position their
+     *                    letters interleave, and a tool reading in drawing order
+     *                    sees each one whole
+     */
+    record InvisibleLine(int pageIndex, PDRectangle box, String text, String description,
+                         List<RevealedGlyph> glyphs, boolean overlapping) {}
+
+    /** Lines held back for comparison; past this, they are reported straight away. */
+    private static final int MAX_INVISIBLE_LINES = 2_000;
+    private final List<InvisibleLine> invisibleLines = new ArrayList<>();
+    private boolean invisibleLinesReported = false;
+
+    /** The lines hidden only by rendering mode 3, not yet reported. */
+    List<InvisibleLine> getInvisibleLines() {
+        return invisibleLinesReported ? List.of() : invisibleLines;
+    }
+
+    /**
+     * Reports the held-back lines, except those the caller found to be a copy of
+     * what the page shows. Once only: later calls do nothing. Reading the
+     * findings, highlights or revealed glyphs reports any still held back.
+     */
+    void reportInvisibleLines(Predicate<InvisibleLine> isVisibleCopy) {
+        if (invisibleLinesReported) {
+            return;
+        }
+        invisibleLinesReported = true;
+        for (InvisibleLine line : invisibleLines) {
+            if (isVisibleCopy.test(line) || visualObfuscationFindings.size() >= MAX_VISUAL_FINDINGS) {
+                continue;
+            }
+            visualObfuscationFindings.add(Finding.quoting(line.description(),
+                    "Page " + (line.pageIndex() + 1), truncate(line.text())));
+            addHighlight(line.pageIndex(), line.box());
+            line.glyphs().forEach(glyph -> addRevealed(line.pageIndex(), glyph));
+        }
+        invisibleLines.clear();
+    }
+
+    private static final String INVISIBLE_MODE = "invisible text rendering mode (Tr 3)";
+
+    /** True when a glyph starts before the one beside it is half drawn: two texts laid over each other. */
+    private static boolean overlaps(List<TextPosition> glyphs) {
+        for (int i = 1; i < glyphs.size(); i++) {
+            TextPosition previous = glyphs.get(i - 1);
+            TextPosition glyph = glyphs.get(i);
+            if (previous.getWidthDirAdj() > 0 && !glyph.getUnicode().isBlank() && !previous.getUnicode().isBlank()
+                    && glyph.getXDirAdj() < previous.getXDirAdj() + previous.getWidthDirAdj() * 0.5f) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** One way of hiding a glyph, named for the report. */
@@ -1055,7 +1139,11 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     /** Bounds the rectangles held per page, and with them the overlay drawn onto it. */
     private void addHighlight(PDRectangle rect) {
-        List<PDRectangle> rects = highlightsPerPage.computeIfAbsent(currentPageIndex, k -> new ArrayList<>());
+        addHighlight(currentPageIndex, rect);
+    }
+
+    private void addHighlight(int pageIndex, PDRectangle rect) {
+        List<PDRectangle> rects = highlightsPerPage.computeIfAbsent(pageIndex, k -> new ArrayList<>());
         if (rects.size() < MAX_HIGHLIGHTS_PER_PAGE) {
             rects.add(rect);
         }
@@ -1106,10 +1194,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
     }
 
     public List<Finding> getVisualObfuscationFindings() {
+        reportInvisibleLines(line -> false);
         return visualObfuscationFindings;
     }
 
     public Map<Integer, List<PDRectangle>> getHighlightsPerPage() {
+        reportInvisibleLines(line -> false);
         return highlightsPerPage;
     }
 }

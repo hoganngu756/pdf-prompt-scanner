@@ -70,21 +70,26 @@ public class PdfPreviewRenderer {
      * be rendered within it at all.
      */
     static float previewDpiFor(PDRectangle mediaBox) {
+        return dpiFor(mediaBox, PREVIEW_DPI, MAX_PREVIEW_PIXELS);
+    }
+
+    /** The largest DPI up to {@code wanted} that keeps the page within {@code maxPixels}. */
+    static float dpiFor(PDRectangle mediaBox, float wanted, double maxPixels) {
         float widthIn = Math.abs(mediaBox.getWidth()) / 72f;
         float heightIn = Math.abs(mediaBox.getHeight()) / 72f;
         if (widthIn <= 0 || heightIn <= 0) {
-            return PREVIEW_DPI;
+            return wanted;
         }
-        double pixelsAtFullDpi = (widthIn * PREVIEW_DPI) * (heightIn * PREVIEW_DPI);
-        if (pixelsAtFullDpi <= MAX_PREVIEW_PIXELS) {
-            return PREVIEW_DPI;
+        double pixelsAtFullDpi = (widthIn * wanted) * (heightIn * wanted);
+        if (pixelsAtFullDpi <= maxPixels) {
+            return wanted;
         }
         // No lower clamp: a floor here would silently re-admit the very bitmaps the
         // budget exists to reject. A 276000pt MediaBox needs 0.52 DPI to land inside
         // 4 MP; flooring that at 12 DPI asks for 46000x46000 -- an 8 GB allocation
         // from a 520 byte upload. The unclamped value is self-bounding, since
         // inches * sqrt(BUDGET / inches^2) collapses to sqrt(BUDGET) either way.
-        float scaled = (float) Math.sqrt(MAX_PREVIEW_PIXELS / (widthIn * heightIn));
+        float scaled = (float) Math.sqrt(maxPixels / (widthIn * heightIn));
         // A MediaBox large enough to overflow the area computation leaves no DPI that
         // both renders a non-empty bitmap and respects the budget; such a page is
         // reported as unrenderable rather than clamped up into an allocation.
@@ -169,6 +174,29 @@ public class PdfPreviewRenderer {
         }
 
         return new Previews(images, pageNumbers);
+    }
+
+    /** A page drawn to read its text back, and the resolution it was drawn at. */
+    record PageImage(BufferedImage image, float dpi) {}
+
+    /**
+     * Draws one page in greyscale, unmarked, for OCR. Text in rendering mode 3 is
+     * not drawn, so what comes back is only what a reader sees. Null when the
+     * page cannot be drawn within the pixel or content budget.
+     */
+    PageImage renderForReading(PDDocument document, int pageIndex, float wantedDpi, double maxPixels,
+                               OperatorBudget budget) throws IOException {
+        float dpi = dpiFor(document.getPage(pageIndex).getMediaBox(), wantedDpi, maxPixels);
+        if (dpi == DPI_UNRENDERABLE) {
+            return null;
+        }
+        budget.startPage();
+        try {
+            return new PageImage(new BoundedRenderer(document, budget)
+                    .renderImageWithDPI(pageIndex, dpi, org.apache.pdfbox.rendering.ImageType.GRAY), dpi);
+        } catch (OperatorBudget.Exceeded e) {
+            return null;
+        }
     }
 
     /**
