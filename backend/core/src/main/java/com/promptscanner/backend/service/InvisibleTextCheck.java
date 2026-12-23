@@ -192,7 +192,7 @@ final class InvisibleTextCheck {
                     }
                 }
             } catch (LinkageError e) {
-                log.warn("OCR unavailable; invisible text is reported unchecked: {}", e.toString());
+                TesseractPool.reportUnavailable(log, e);
                 break;
             } catch (TesseractPool.OutOfTime e) {
                 // The page's words were not read in time

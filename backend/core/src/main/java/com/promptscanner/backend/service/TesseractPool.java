@@ -14,6 +14,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
 
 /**
  * Tesseract engines that stay loaded between calls, shared by all request threads.
@@ -33,6 +35,25 @@ import java.util.concurrent.ConcurrentLinkedDeque;
  * scanned page took 70 seconds on the host. Tesseract's own deadline stops it.
  */
 final class TesseractPool implements AutoCloseable {
+
+    private static final AtomicBoolean unavailableReported = new AtomicBoolean();
+
+    /**
+     * Logs that the native library could not be loaded: once, briefly, with how
+     * to fix it. It fails the same way for every image of every file, and the
+     * loader's own message lists every path it tried.
+     */
+    static void reportUnavailable(Logger log, LinkageError e) {
+        if (unavailableReported.compareAndSet(false, true)) {
+            String reason = e.getMessage() == null ? ""
+                    : e.getMessage().lines().findFirst().orElse("").strip().replaceAll(":$", "");
+            log.warn("OCR is unavailable, so text in images will not be read ({}: {}). Install Tesseract to "
+                    + "turn it on: brew install tesseract, or apt install tesseract-ocr.",
+                    e.getClass().getSimpleName(), reason.length() > 200 ? reason.substring(0, 200) + "…" : reason);
+        } else {
+            log.debug("OCR unavailable: {}", e.toString());
+        }
+    }
 
     /** The library's own default: reads the image as one block of text. */
     static final int SINGLE_BLOCK = net.sourceforge.tess4j.ITessAPI.TessPageSegMode.PSM_SINGLE_BLOCK;
@@ -103,6 +124,9 @@ final class TesseractPool implements AutoCloseable {
 
         private Engine(String dataPath) {
             setDatapath(dataPath);
+            // Tesseract prints notes such as "Estimating resolution as 342" to
+            // stderr, which would land in the middle of the command-line report
+            setVariable("debug_file", System.getProperty("os.name", "").startsWith("Windows") ? "NUL" : "/dev/null");
         }
 
         /** The image's text, or {@link OutOfTime} if reading it takes longer than {@code timeLeft}. */

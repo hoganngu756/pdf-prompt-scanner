@@ -57,7 +57,8 @@ public class CliApplication {
                 .bannerMode(Banner.Mode.OFF)
                 .logStartupInfo(false);
         if (verbose) {
-            builder.properties("logging.level.com.promptscanner=INFO", "logging.level.org.apache.pdfbox=WARN");
+            builder.properties("logging.level.com.promptscanner=INFO", "logging.level.org.apache.pdfbox=WARN",
+                    "logging.level.org.apache.fontbox=WARN");
         }
         return builder.run(settings);
     }

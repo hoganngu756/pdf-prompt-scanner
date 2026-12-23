@@ -416,7 +416,7 @@ public class PdfScannerService {
         List<String> limitations = new ArrayList<>();
         if (unavailable) {
             limitations.add(String.format(
-                    "OCR is unavailable on this server, so text inside %,d of %,d images was not examined.",
+                    "OCR is unavailable, so text inside %,d of %,d images was not examined.",
                     totalImages - (attempted - failed), totalImages));
         } else {
             int skipped = totalImages - oversized - pass.tooSmall - attempted;
@@ -485,7 +485,7 @@ public class PdfScannerService {
                 text.append(read).append("\n");
                 sections.add(new TextSection("Image on page " + pageNumber, read));
             } catch (LinkageError e) {
-                log.warn("OCR unavailable, continuing without it: {}", e.toString());
+                TesseractPool.reportUnavailable(log, e);
                 unavailable = true;
                 attempted--;
             } catch (TesseractPool.OutOfTime e) {

@@ -1,0 +1,74 @@
+#!/bin/sh
+# Scans PDFs for prompt injection from the command line.
+#
+#   bin/promptscanner [options] <file.pdf>...      bin/promptscanner --help
+#
+# Build it first, from the repository root:
+#   (cd backend && ./mvnw -pl cli -am package -DskipTests)
+#
+# Link it onto your PATH to run it from anywhere:
+#   ln -s "$PWD/bin/promptscanner" /usr/local/bin/promptscanner
+#
+# Environment:
+#   GEMINI_API_KEY             for --ai
+#   TESSDATA_PREFIX            Tesseract's language data, if not in the usual place
+#   PROMPTSCANNER_JAVA_OPTS    extra options for Java, such as -Xmx4g for very large files
+set -eu
+
+# Follow links to this script, so it finds the jar when linked onto the PATH
+self=$0
+while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case $target in
+        /*) self=$target ;;
+        *) self=$(dirname "$self")/$target ;;
+    esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+
+jar=
+for candidate in "$root"/backend/cli/target/cli-*.jar; do
+    case $candidate in
+        *-sources.jar | *-javadoc.jar | *.original) ;;
+        *) [ -f "$candidate" ] && jar=$candidate ;;
+    esac
+done
+if [ -z "$jar" ]; then
+    echo "promptscanner: not built yet. Build it with:" >&2
+    echo "  (cd \"$root/backend\" && ./mvnw -pl cli -am package -DskipTests)" >&2
+    exit 3
+fi
+
+if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+    java=$JAVA_HOME/bin/java
+elif command -v java >/dev/null 2>&1; then
+    java=java
+else
+    echo "promptscanner: Java 21 or later is needed, and none was found." >&2
+    exit 3
+fi
+# "openjdk version "21.0.2" ..." or, before Java 9, "java version "1.8.0_402""
+version=$("$java" -version 2>&1 | sed -n 's/.*version "\([0-9.]*\).*/\1/p' | head -n 1)
+case $version in
+    1.*) version=${version#1.} ;;
+esac
+version=${version%%.*}
+if [ -n "$version" ] && [ "$version" -lt 21 ]; then
+    echo "promptscanner: Java 21 or later is needed; $java is Java $version." >&2
+    exit 3
+fi
+
+# Tesseract, for reading text in images. Linux finds it where packages put it;
+# on a Mac it is wherever Homebrew or MacPorts installed it.
+native=
+for dir in /opt/homebrew/lib /usr/local/lib /opt/local/lib /home/linuxbrew/.linuxbrew/lib; do
+    if [ -e "$dir/libtesseract.dylib" ] || [ -e "$dir/libtesseract.so" ]; then
+        native="-Djna.library.path=$dir"
+        break
+    fi
+done
+
+# JNA, which calls Tesseract, needs native access; without it Java prints a
+# warning on every run. The options are not quoted so that each is one word.
+# shellcheck disable=SC2086
+exec "$java" --enable-native-access=ALL-UNNAMED $native ${PROMPTSCANNER_JAVA_OPTS:-} -jar "$jar" "$@"
