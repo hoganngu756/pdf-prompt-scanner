@@ -36,7 +36,7 @@ Rule-based checks only, without AI analysis, on files never used for tuning ([de
 **Known gaps**
 - Reworded attacks get past the fixed rules; that's what AI analysis is for.
 - JavaScript isn't run or analysed. Obfuscated scripts are flagged; any other script makes the result Inconclusive, as it does on most fillable forms.
-- Invisible text is compared with what OCR reads on the page, so a scan's text layer isn't flagged. Without Tesseract it is flagged anyway, and a text layer that garbles the page (logos, dotted contents lines) can still be flagged or make the result Inconclusive.
+- Invisible text is compared with what OCR reads on the page, so a scan's text layer isn't flagged. Without Tesseract it is flagged anyway, and a text layer that garbles the page (logos, dotted contents lines) can still be flagged or make the result Inconclusive. Invisible text the comparison runs out of time for (30 seconds, 10 pages) makes the result Inconclusive; on a 0.1-CPU server that is nearly all of it.
 - Dark text matching a gradient or image, text placed off the page, and text covered by a shape are not caught.
 - Attachments are read only if they're plain text; any other attachment makes the result Inconclusive.
 - OCR reads images for up to 20 seconds per file; a document with more images than that makes the result Inconclusive. Images under 8 pixels on a side are skipped, as they can't hold a legible character.

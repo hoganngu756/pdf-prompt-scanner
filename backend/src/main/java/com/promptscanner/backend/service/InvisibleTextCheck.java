@@ -31,15 +31,18 @@ import java.util.Set;
  * layout analysis skips text boxed in by borders, as figure labels are, so a
  * line it missed is read again on its own from a crop of where it sits.
  *
- * A line that cannot be compared (no OCR on the server, the page over the page
- * or time budget, a page that cannot be drawn) is still reported: it is only
- * cleared on evidence.
+ * A line that cannot be compared for want of time (the time limit, the page or
+ * crop cap) is left unchecked, which makes the scan inconclusive: on a slow host
+ * reporting it as hidden turned ordinary scans and papers into "Injection
+ * detected". Its text is still read by the rules and the AI analysis. A line that
+ * cannot be compared for any other reason (no OCR on the server, a page that
+ * cannot be drawn) is still reported: it is only cleared on evidence.
  */
 final class InvisibleTextCheck {
 
     private static final Logger log = LoggerFactory.getLogger(InvisibleTextCheck.class);
 
-    /** Pages drawn and read; invisible text on later pages is reported unchecked. */
+    /** Pages drawn and read; invisible text on later pages is left unchecked. */
     static final int MAX_PAGES = 10;
     /** Time for drawing and reading all of them. */
     static final Duration TIME_LIMIT = Duration.ofSeconds(30);
@@ -112,16 +115,19 @@ final class InvisibleTextCheck {
     }
 
     /**
-     * @param copies lines that repeat what the page shows
-     * @param rough  lines close to what the page shows, but not close enough to clear
+     * @param copies    lines that repeat what the page shows
+     * @param rough     lines close to what the page shows, but not close enough to clear
+     * @param unchecked lines not compared because time or the page or crop cap ran out
      */
     record Result(Set<HighlightingTextStripper.InvisibleLine> copies,
-                  Set<HighlightingTextStripper.InvisibleLine> rough) {}
+                  Set<HighlightingTextStripper.InvisibleLine> rough,
+                  Set<HighlightingTextStripper.InvisibleLine> unchecked) {}
 
     /** Compares each line with the page as drawn. Lines are kept by identity. */
     Result compare(PDDocument document, List<HighlightingTextStripper.InvisibleLine> lines) {
         Set<HighlightingTextStripper.InvisibleLine> copies = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<HighlightingTextStripper.InvisibleLine> rough = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<HighlightingTextStripper.InvisibleLine> unchecked = Collections.newSetFromMap(new IdentityHashMap<>());
         Map<Integer, List<HighlightingTextStripper.InvisibleLine>> byPage = new LinkedHashMap<>();
         for (HighlightingTextStripper.InvisibleLine line : lines) {
             byPage.computeIfAbsent(line.pageIndex(), k -> new ArrayList<>()).add(line);
@@ -129,27 +135,41 @@ final class InvisibleTextCheck {
         OperatorBudget budget = new OperatorBudget(TIME_LIMIT);
         int pagesRead = 0;
         int crops = 0;
+        boolean outOfTime = false;
         for (Map.Entry<Integer, List<HighlightingTextStripper.InvisibleLine>> page : byPage.entrySet()) {
-            if (pagesRead >= MAX_PAGES || budget.isOutOfTime()) {
-                log.info("Invisible text compared on {} of {} pages.", pagesRead, byPage.size());
-                break;
+            if (outOfTime || pagesRead >= MAX_PAGES || budget.isOutOfTime()) {
+                unchecked.addAll(page.getValue());
+                continue;
             }
             pagesRead++;
             try {
                 PdfPreviewRenderer.PageImage drawn =
                         renderer.renderForReading(document, page.getKey(), DPI, MAX_PIXELS, budget);
                 if (drawn == null) {
+                    if (budget.isOutOfTime()) {
+                        unchecked.addAll(page.getValue());
+                    }
                     continue;
                 }
                 List<OcrWord> words = reader.read(drawn.image(), budget.remaining());
                 float scale = drawn.dpi() / 72f;
                 for (HighlightingTextStripper.InvisibleLine line : page.getValue()) {
                     double best = mismatch(line.text(), wordsAround(words, line.box(), scale));
-                    if (best > MAX_EDIT_SHARE && crops < MAX_LINE_CROPS && !budget.isOutOfTime()) {
-                        crops++;
+                    if (best > MAX_EDIT_SHARE) {
                         BufferedImage crop = cropAround(drawn.image(), line.box(), scale);
                         if (crop != null) {
-                            best = Math.min(best, mismatch(line.text(), lineReader.read(crop, budget.remaining())));
+                            if (crops >= MAX_LINE_CROPS || budget.isOutOfTime()) {
+                                // Might have been cleared by reading it on its own
+                                unchecked.add(line);
+                                continue;
+                            }
+                            crops++;
+                            try {
+                                best = Math.min(best, mismatch(line.text(), lineReader.read(crop, budget.remaining())));
+                            } catch (TesseractPool.OutOfTime e) {
+                                unchecked.add(line);
+                                continue;
+                            }
                         }
                     }
                     if (best <= MAX_EDIT_SHARE) {
@@ -162,14 +182,18 @@ final class InvisibleTextCheck {
                 log.warn("OCR unavailable; invisible text is reported unchecked: {}", e.toString());
                 break;
             } catch (TesseractPool.OutOfTime e) {
-                log.info("Invisible text compared on {} of {} pages before the time limit.",
-                        pagesRead - 1, byPage.size());
-                break;
+                // The page's words were not read in time
+                unchecked.addAll(page.getValue());
+                outOfTime = true;
             } catch (Exception e) {
                 log.warn("Could not compare invisible text on page {}: {}", page.getKey() + 1, e.getMessage());
             }
         }
-        return new Result(copies, rough);
+        if (!unchecked.isEmpty()) {
+            log.info("{} of {} invisible lines left unchecked for time; compared on {} of {} pages.",
+                    unchecked.size(), lines.size(), pagesRead, byPage.size());
+        }
+        return new Result(copies, rough, unchecked);
     }
 
     /** Where the line sits on the drawn page, with a margin, or null if that is off the page. */
