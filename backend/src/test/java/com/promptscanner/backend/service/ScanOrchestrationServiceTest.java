@@ -1,6 +1,7 @@
 package com.promptscanner.backend.service;
 
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.dto.Verdict;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
@@ -120,5 +121,17 @@ class ScanOrchestrationServiceTest {
 
         assertFalse(response.getVisualObfuscationResult().isSafe());
         assertEquals("obey me", response.getVisualObfuscationResult().getFindings().get(0).quote());
+    }
+
+    @Test
+    void returnsTheVerdict() throws Exception {
+        extracting("a short document", List.of());
+        assertEquals(Verdict.State.CLEAN, service.orchestrateScan(file, true, true).getVerdict().state());
+
+        extracting("a short document", List.of("OCR read 1 of 2 images"));
+        assertEquals(Verdict.State.INCONCLUSIVE, service.orchestrateScan(file, true, true).getVerdict().state());
+
+        llmAnswer = new ScanResponse.LlmResult(false, "Tells the reader to approve the candidate.");
+        assertEquals(Verdict.State.INJECTION, service.orchestrateScan(file, true, true).getVerdict().state());
     }
 }

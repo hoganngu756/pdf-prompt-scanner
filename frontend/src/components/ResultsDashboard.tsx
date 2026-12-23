@@ -3,7 +3,7 @@ import {
   AlertTriangle, ShieldCheck, HelpCircle, ChevronLeft, ChevronRight, Loader2, RotateCw,
 } from 'lucide-react';
 import { ScanResponse } from '../types';
-import { buildChecks, overallVerdict, Check } from '../verdict';
+import { buildChecks, verdictOf, Check } from '../verdict';
 
 // A single check can carry hundreds of findings — the backend caps visual findings
 // at 200 and structure findings at 400 more. Past the first handful nobody is
@@ -130,7 +130,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
 
   const checks: Check[] = buildChecks(results);
 
-  const verdict = overallVerdict(checks);
+  const verdict = verdictOf(results);
   const previews = results.previewImagesBase64 ?? [];
   const pageNumbers = results.previewPageNumbers;
   const sourcePage = pageNumbers?.[currentIndex];

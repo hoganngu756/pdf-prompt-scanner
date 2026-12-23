@@ -3,12 +3,14 @@ import { loadHistory, recordScan, clearHistory } from './scanHistory';
 import { ScanResponse } from './types';
 
 const flagged: ScanResponse = {
+  verdict: { state: 'injection', headline: 'Injection detected', summary: '1 of 3 checks flagged this document.' },
   visualObfuscationResult: { safe: false, findings: [{ description: 'Page 1: hidden text' }] },
   documentStructureResult: { safe: true, findings: [] },
   heuristicResult: { safe: true, flags: [], activeRuleCount: 10 },
 };
 
 const clean: ScanResponse = {
+  verdict: { state: 'clean', headline: 'No injection found', summary: 'All 3 checks passed.' },
   visualObfuscationResult: { safe: true, findings: [] },
   documentStructureResult: { safe: true, findings: [] },
   heuristicResult: { safe: true, flags: [], activeRuleCount: 10 },

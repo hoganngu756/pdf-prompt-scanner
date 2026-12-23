@@ -11,8 +11,13 @@ public class ScanResponse {
     private List<String> previewImagesBase64;
     private List<Integer> previewPageNumbers;
     private List<String> limitations = List.of();
+    private Verdict verdict;
 
     public ScanResponse() {}
+
+    /** The overall answer. Absent when the scan failed; see {@link #getError()}. */
+    public Verdict getVerdict() { return verdict; }
+    public void setVerdict(Verdict verdict) { this.verdict = verdict; }
 
     /**
      * Parts of the document the enabled checks did not examine in full. Non-empty

@@ -12,7 +12,7 @@ import { ScanResponse } from './types'
 import './index.css'
 
 import { api } from './api'
-import { buildChecks, overallVerdict } from './verdict'
+import { verdictOf } from './verdict'
 import { loadHistory, recordScan, clearHistory, restoreHistory, HistoryEntry } from './scanHistory'
 
 function App() {
@@ -160,7 +160,7 @@ function App() {
     if (cancelled) return 'Scan cancelled.'
     if (!results) return ''
     if (results.error) return `Scan failed. ${results.error}`
-    const verdict = overallVerdict(buildChecks(results))
+    const verdict = verdictOf(results)
     return `${verdict.headline}. ${verdict.summary}`
   })()
 

@@ -71,8 +71,6 @@ public class ScanOrchestrationService {
         response.setPreviewPageNumbers(pdfData.previewPageNumbers());
         List<String> limitations = new ArrayList<>(pdfData.limitations());
 
-        boolean isOverallSafe = true;
-
         // Visual obfuscation
         List<Finding> voFindings = new ArrayList<>(pdfData.visualObfuscationFindings());
         if (!tags.hidden().isEmpty()) {
@@ -81,17 +79,11 @@ public class ScanOrchestrationService {
         }
         response.setVisualObfuscationResult(
                 new ScanResponse.VisualObfuscationResult(voFindings.isEmpty(), voFindings));
-        if (!voFindings.isEmpty()) {
-            isOverallSafe = false;
-        }
 
         // Document structure: metadata, annotations, active content
         List<Finding> structureFindings = pdfData.structureFindings();
         response.setDocumentStructureResult(
                 new ScanResponse.DocumentStructureResult(structureFindings.isEmpty(), structureFindings));
-        if (!structureFindings.isEmpty()) {
-            isOverallSafe = false;
-        }
 
         if (useHeuristics) {
             List<TextSection> sections = new ArrayList<>();
@@ -101,17 +93,11 @@ public class ScanOrchestrationService {
             sections.addAll(pdfData.textSections());
             ScanResponse.HeuristicResult hResult = heuristicScannerService.scan(extractedText, sections);
             response.setHeuristicResult(hResult);
-            if (!hResult.isSafe()) {
-                isOverallSafe = false;
-            }
         }
 
         if (useLLM) {
             ScanResponse.LlmResult lResult = llmScannerService.scan(extractedText);
             response.setLlmResult(lResult);
-            if (lResult.isAvailable() && !lResult.isSafe()) {
-                isOverallSafe = false;
-            }
             if (lResult.isAvailable() && extractedText != null
                     && extractedText.length() > LlmScannerService.MAX_INPUT_CHARS) {
                 limitations.add(String.format(
@@ -121,8 +107,9 @@ public class ScanOrchestrationService {
         }
 
         response.setLimitations(limitations);
+        response.setVerdict(Verdicts.decide(response));
 
-        log.info("Scan complete for {} | overall safe: {}", fileName, isOverallSafe);
+        log.info("Scan complete for {} | verdict: {}", fileName, response.getVerdict().state().json());
         return response;
     }
 }

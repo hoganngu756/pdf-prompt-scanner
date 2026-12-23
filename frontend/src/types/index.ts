@@ -40,7 +40,16 @@ export interface DocumentStructureResult {
   findings: Finding[];
 }
 
+/** The scan's overall answer, worked out by the backend. */
+export interface ScanVerdict {
+  state: 'injection' | 'clean' | 'inconclusive';
+  headline: string;
+  summary: string;
+}
+
 export interface ScanResponse {
+  /** Absent when the scan failed (see `error`). */
+  verdict?: ScanVerdict;
   heuristicResult?: HeuristicResult;
   llmResult?: LlmResult;
   visualObfuscationResult?: VisualObfuscationResult;
