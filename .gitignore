@@ -50,3 +50,7 @@ desktop.ini
 # backend/ only, so committed fixtures under src/ and frontend/public/samples/
 # are unaffected.
 backend/*.pdf
+
+# ===== Benchmark =====
+# Real-world documents belong to their publishers; fetch-real-world.mjs downloads them.
+benchmark/real-world/pdfs/

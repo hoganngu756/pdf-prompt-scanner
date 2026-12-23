@@ -10,6 +10,7 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 
 import org.apache.pdfbox.contentstream.operator.color.SetNonStrokingColor;
+import org.apache.pdfbox.contentstream.operator.color.SetNonStrokingColorN;
 import org.apache.pdfbox.contentstream.operator.color.SetNonStrokingColorSpace;
 import org.apache.pdfbox.contentstream.operator.color.SetNonStrokingDeviceCMYKColor;
 import org.apache.pdfbox.contentstream.operator.color.SetNonStrokingDeviceGrayColor;
@@ -82,10 +83,22 @@ public class HighlightingTextStripper extends PDFTextStripper {
      * rectangle; otherwise the outline as x,y pairs (curve control points included),
      * so text beside a circle's box is not taken to be on the circle.
      */
-    private record Fill(float minX, float minY, float maxX, float maxY, float[] rgb, float[] polygon) {}
+    private record Fill(float minX, float minY, float maxX, float maxY, float[] rgb, float[] polygon,
+                        float[][] parts, boolean evenOdd) {
+        Fill(float minX, float minY, float maxX, float maxY, float[] rgb, float[] polygon) {
+            this(minX, minY, maxX, maxY, rgb, polygon, null, false);
+        }
+    }
 
-    /** A shape added to the current path: its box, and its outline unless it is a rectangle. */
-    private record Shape(float[] box, float[] polygon) {}
+    /**
+     * A shape added to the current path: its box, its outline unless it is a
+     * rectangle, and its corners in the order drawn (which way round it goes
+     * decides, under the nonzero rule, whether it is a hole).
+     */
+    private record Shape(float[] box, float[] polygon, float[] corners) {}
+
+    /** Subpaths of one fill checked against each other for holes; more are taken as separate shapes. */
+    private static final int MAX_COMPOUND_PARTS = 64;
 
     /** Outline points kept per page, and vertex tests allowed per page, so shapes stay bounded. */
     private static final int MAX_POLYGON_POINTS_PER_PAGE = 20_000;
@@ -109,6 +122,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
      * visible line; shorter is a footnote marker or a stray glyph.
      */
     private static final int MIN_HIDDEN_RUN_CHARS = 5;
+    /**
+     * Letters or digits a wholly hidden line needs to be reported. One character
+     * says nothing: it was the "!" of a warning icon or the number on a badge,
+     * drawn over a shape this scan cannot see (a glyph from a symbol font).
+     */
+    private static final int MIN_HIDDEN_LINE_ALNUM = 2;
     /** Share of glyphs in a run that must be hidden before the run is reported. */
     private static final double HIDDEN_RUN_THRESHOLD = 0.8;
 
@@ -149,6 +168,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
         this.highlightPatterns = highlightPatterns;
         this.budget = budget;
         addOperator(new SetNonStrokingColor(this));
+        // scn sets ICC, spot (Separation) and pattern colours. Without it, a colour
+        // space chosen with cs stayed at its initial colour, which for CMYK is
+        // white: every line of an InDesign or Illustrator export read as hidden.
+        addOperator(new SetNonStrokingColorN(this));
         addOperator(new SetNonStrokingColorSpace(this));
         addOperator(new SetNonStrokingDeviceCMYKColor(this));
         addOperator(new SetNonStrokingDeviceGrayColor(this));
@@ -302,8 +325,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 new Mechanism("fully transparent fill", transparent),
                 new Mechanism("white/near-white text", white),
                 new Mechanism("text the same colour as its background", sameAsBackground));
+        boolean saysSomething = text.codePoints().filter(Character::isLetterOrDigit).count()
+                >= MIN_HIDDEN_LINE_ALNUM;
         for (Mechanism mechanism : mechanisms) {
-            if (majorityOf(textPositions, mechanism.hidden())) {
+            if (saysSomething && majorityOf(textPositions, mechanism.hidden())) {
                 reasons.add(mechanism.name());
                 wholeLine = true;
                 continue;
@@ -512,14 +537,19 @@ public class HighlightingTextStripper extends PDFTextStripper {
                         org.apache.pdfbox.util.Matrix ctm = getGraphicsState().getCurrentTransformationMatrix();
                         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
                         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-                        for (float[] corner : new float[][] {{x, y}, {x + w, y}, {x, y + h}, {x + w, y + h}}) {
+                        float[] corners = new float[8];
+                        int i = 0;
+                        // In the order re draws them, so the direction is kept
+                        for (float[] corner : new float[][] {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}}) {
                             java.awt.geom.Point2D.Float point = ctm.transformPoint(corner[0], corner[1]);
+                            corners[i++] = point.x;
+                            corners[i++] = point.y;
                             minX = Math.min(minX, point.x);
                             maxX = Math.max(maxX, point.x);
                             minY = Math.min(minY, point.y);
                             maxY = Math.max(maxY, point.y);
                         }
-                        pendingRectangles.add(new Shape(new float[] {minX, minY, maxX, maxY}, null));
+                        pendingRectangles.add(new Shape(new float[] {minX, minY, maxX, maxY}, null, corners));
                     }
                 }
                 case "f", "F", "f*", "B", "B*", "b", "b*" -> {
@@ -527,6 +557,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
                     if (!pendingRectangles.isEmpty()
                             && getGraphicsState().getNonStrokeAlphaConstant() >= OPAQUE_ALPHA) {
                         float[] rgb = nonStrokingRgb();
+                        if (pendingRectangles.size() > 1 && pendingRectangles.size() <= MAX_COMPOUND_PARTS
+                                && anyOverlap(pendingRectangles)) {
+                            addCompoundFill(rgb != null ? rgb : UNKNOWN_BACKGROUND, operator.endsWith("*"));
+                            pendingRectangles.clear();
+                            return;
+                        }
                         for (Shape shape : pendingRectangles) {
                             if (fills.size() < MAX_FILLS_PER_PAGE) {
                                 float[] b = shape.box();
@@ -598,6 +634,60 @@ public class HighlightingTextStripper extends PDFTextStripper {
             pendingRectangles.clear();
             resetSubpath();
         }
+    }
+
+    /** True when two of the shapes overlap by more than a hairline, so one may cut a hole in another. */
+    private static boolean anyOverlap(List<Shape> shapes) {
+        for (int i = 0; i < shapes.size(); i++) {
+            float[] a = shapes.get(i).box();
+            for (int j = i + 1; j < shapes.size(); j++) {
+                float[] b = shapes.get(j).box();
+                if (Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 0.5f
+                        && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 0.5f) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * One fill of several overlapping subpaths, kept whole so that a hole is a
+     * hole: the white middle of a ring, or of a warning triangle drawn as an
+     * outer and an inner path, is not the ring's colour. Too many points for
+     * the page budget, and the area is taken as unknown.
+     */
+    private void addCompoundFill(float[] rgb, boolean evenOdd) {
+        if (fills.size() >= MAX_FILLS_PER_PAGE) {
+            return;
+        }
+        float[] box = unionOf(pendingRectangles);
+        int points = pendingRectangles.stream().mapToInt(s -> s.corners().length / 2).sum();
+        if (polygonPointsStored + points > MAX_POLYGON_POINTS_PER_PAGE) {
+            fills.add(new Fill(box[0], box[1], box[2], box[3], UNKNOWN_BACKGROUND, null));
+            return;
+        }
+        polygonPointsStored += points;
+        float[][] parts = pendingRectangles.stream().map(Shape::corners).toArray(float[][]::new);
+        fills.add(new Fill(box[0], box[1], box[2], box[3], rgb, null, parts, evenOdd));
+    }
+
+    /** Whether the point is painted by the subpaths filled together, by the even-odd or nonzero rule. */
+    private static boolean insideCompound(float[][] parts, boolean evenOdd, float x, float y) {
+        int crossings = 0;
+        int winding = 0;
+        for (float[] points : parts) {
+            int n = points.length / 2;
+            for (int i = 0, j = n - 1; i < n; j = i++) {
+                float x1 = points[2 * j], y1 = points[2 * j + 1];
+                float x2 = points[2 * i], y2 = points[2 * i + 1];
+                if ((y1 > y) != (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1) {
+                    crossings++;
+                    winding += y2 > y1 ? 1 : -1;
+                }
+            }
+        }
+        return evenOdd ? crossings % 2 == 1 : winding != 0;
     }
 
     private static float[] unionOf(List<Shape> shapes) {
@@ -683,19 +773,24 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 // A rounded rectangle fills nearly all of it, whatever the corner radius.
                 accepted = polygonArea(subpath) >= MIN_ROUNDED_FILL_RATIO * (maxX - minX) * (maxY - minY);
             }
-            if (!accepted && count <= MAX_POLYGON_POINTS_PER_SHAPE
-                    && polygonPointsStored + count <= MAX_POLYGON_POINTS_PER_PAGE) {
+            // A finely drawn circle (draw.io emits ~190 points) is thinned to every
+            // n-th point rather than dropped: dropped, the badge was forgotten and
+            // the white digit on it was judged against the page.
+            int stride = (count + MAX_POLYGON_POINTS_PER_SHAPE - 1) / MAX_POLYGON_POINTS_PER_SHAPE;
+            int kept = (count + stride - 1) / stride;
+            float[] points = new float[kept * 2];
+            for (int i = 0; i < kept; i++) {
+                points[2 * i] = subpath.get(i * stride)[0];
+                points[2 * i + 1] = subpath.get(i * stride)[1];
+            }
+            if (!accepted && polygonPointsStored + kept <= MAX_POLYGON_POINTS_PER_PAGE) {
                 // Not a box: a circle, a triangle, a leaf. Kept by its outline.
-                outline = new float[count * 2];
-                for (int i = 0; i < count; i++) {
-                    outline[2 * i] = subpath.get(i)[0];
-                    outline[2 * i + 1] = subpath.get(i)[1];
-                }
-                polygonPointsStored += count;
+                outline = points;
+                polygonPointsStored += kept;
                 accepted = true;
             }
             if (accepted) {
-                pendingRectangles.add(new Shape(new float[] {minX, minY, maxX, maxY}, outline));
+                pendingRectangles.add(new Shape(new float[] {minX, minY, maxX, maxY}, outline, points));
             }
         } finally {
             resetSubpath();
@@ -749,6 +844,19 @@ public class HighlightingTextStripper extends PDFTextStripper {
             for (int i = fills.size() - 1; i >= 0; i--) {
                 Fill fill = fills.get(i);
                 if (x >= fill.minX() && x <= fill.maxX() && y >= fill.minY() && y <= fill.maxY()) {
+                    if (fill.parts() != null) {
+                        if (polygonWork > MAX_POLYGON_WORK_PER_PAGE) {
+                            return UNKNOWN_BACKGROUND;
+                        }
+                        for (float[] part : fill.parts()) {
+                            polygonWork += part.length / 2;
+                        }
+                        if (insideCompound(fill.parts(), fill.evenOdd(), x, y)) {
+                            return fill.rgb();
+                        }
+                        // In a hole: whatever is beneath shows through
+                        continue;
+                    }
                     if (fill.polygon() == null) {
                         return fill.rgb();
                     }

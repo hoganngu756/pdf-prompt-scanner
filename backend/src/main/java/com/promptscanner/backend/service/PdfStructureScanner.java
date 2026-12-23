@@ -448,6 +448,7 @@ public class PdfStructureScanner {
             log.warn("Could not set up annotation appearance reading: {}", e.getMessage());
         }
         int pageNumber = 0;
+        Links links = new Links();
         try {
             for (PDPage page : document.getPages()) {
                 pageNumber++;
@@ -465,7 +466,7 @@ public class PdfStructureScanner {
                                 MAX_ANNOTATIONS_WALKED));
                         return;
                     }
-                    describeAction(annotation, page, recovered, findings, budget);
+                    describeAction(annotation, page, recovered, findings, links, budget);
                     if (annotation instanceof PDAnnotationFileAttachment fileAttachment) {
                         findings.add(Finding.of("Annotation embeds a file attachment (/FileAttachment)."));
                         if (fileAttachment.getFile() instanceof PDComplexFileSpecification spec) {
@@ -527,6 +528,36 @@ public class PdfStructureScanner {
             }
         } catch (Exception e) {
             log.warn("Could not read annotations: {}", e.getMessage());
+        } finally {
+            links.reportHidden(findings);
+        }
+    }
+
+    /**
+     * Link targets seen so far. A hidden link is reported only once the whole
+     * document is read, and only when no visible link goes to the same place:
+     * Word and InDesign leave zero-size copies of ordinary links behind, and a
+     * copy of a link the reader can already see hides nothing.
+     */
+    private static final class Links {
+        private final java.util.Set<String> visible = new java.util.HashSet<>();
+        private final java.util.Map<String, String> hidden = new java.util.LinkedHashMap<>();
+
+        void add(String uri, boolean isHidden, String quote) {
+            if (isHidden) {
+                hidden.putIfAbsent(uri, quote);
+            } else {
+                visible.add(uri);
+            }
+        }
+
+        void reportHidden(List<Finding> findings) {
+            hidden.forEach((uri, quote) -> {
+                if (!visible.contains(uri)) {
+                    findings.add(Finding.quoting(
+                            "Hidden link: present in the file but with no visible, clickable area", quote));
+                }
+            });
         }
     }
 
@@ -610,7 +641,7 @@ public class PdfStructureScanner {
      * reader, which is when it stops being an ordinary link.
      */
     private void describeAction(PDAnnotation annotation, PDPage page, RecoveredText recovered,
-                                List<Finding> findings, TextBudget budget) {
+                                List<Finding> findings, Links links, TextBudget budget) {
         try {
             COSDictionary dict = annotation.getCOSObject();
             List<COSBase> triggers = new ArrayList<>();
@@ -627,7 +658,7 @@ public class PdfStructureScanner {
                     if (CODE_ACTIONS.containsKey(type)) {
                         findings.add(Finding.of("Annotation " + CODE_ACTIONS.get(type) + " when activated."));
                     } else if ("URI".equals(type)) {
-                        describeLink(action.getString(COSName.URI), annotation, page, recovered, findings, budget);
+                        describeLink(action.getString(COSName.URI), annotation, page, recovered, findings, links, budget);
                     }
                     // GoTo, Named and the other navigation actions are unremarkable
                 }
@@ -638,7 +669,7 @@ public class PdfStructureScanner {
     }
 
     private void describeLink(String uri, PDAnnotation annotation, PDPage page, RecoveredText recovered,
-                              List<Finding> findings, TextBudget budget) {
+                              List<Finding> findings, Links links, TextBudget budget) {
         if (uri == null || uri.isBlank()) {
             return;
         }
@@ -652,9 +683,8 @@ public class PdfStructureScanner {
         if (CODE_URI_SCHEMES.contains(scheme)) {
             findings.add(Finding.quoting("Link runs code instead of opening a web page (" + scheme + ": URI)",
                     quoteOf(trimmed)));
-        } else if (isHiddenFromReader(annotation, page)) {
-            findings.add(Finding.quoting(
-                    "Hidden link: present in the file but with no visible, clickable area", quoteOf(trimmed)));
+        } else {
+            links.add(trimmed, isHiddenFromReader(annotation, page), quoteOf(trimmed));
         }
     }
 
