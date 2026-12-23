@@ -42,13 +42,37 @@ public class PdfScannerService {
      * are read, whichever comes first. A fixed cap of the first 10 images on the
      * first 5 pages left most real papers Inconclusive: a figure is often made of
      * dozens of images, and the 11th was never read.
+     *
+     * These and the limits below keep a small shared server responsive. They are
+     * settings so the command-line tool, running on the user's own machine, can
+     * lift them; a count of 0 means no limit. The limits that stop a hostile PDF
+     * from exhausting memory or running forever per operator are not settings.
      */
+    @Value("${app.ocr.time-limit:20s}")
     private Duration ocrTimeLimit = Duration.ofSeconds(20);
+    @Value("${app.ocr.max-images:400}")
     private int maxOcrImages = 400;
     /** An image narrower or shorter than this cannot hold a legible character. */
     static final int MIN_TEXT_IMAGE_SIDE = 8;
     /** Time allowed for finding images across the document, not counting OCR itself. */
-    private static final Duration IMAGE_SEARCH_TIME_LIMIT = Duration.ofSeconds(10);
+    @Value("${app.scan.image-search-time-limit:10s}")
+    private Duration imageSearchTimeLimit = Duration.ofSeconds(10);
+
+    /** Time allowed for extracting the page text of the whole document. */
+    @Value("${app.scan.text-time-limit:15s}")
+    private Duration textTimeLimit = HighlightingTextStripper.TIME_LIMIT;
+
+    /** Time, pages and single-line rereads for comparing invisible text with the drawn page. */
+    @Value("${app.invisible-text.time-limit:30s}")
+    private Duration invisibleTextTimeLimit = InvisibleTextCheck.TIME_LIMIT;
+    @Value("${app.invisible-text.max-pages:10}")
+    private int invisibleTextMaxPages = InvisibleTextCheck.MAX_PAGES;
+    @Value("${app.invisible-text.max-line-crops:300}")
+    private int invisibleTextMaxLineCrops = InvisibleTextCheck.MAX_LINE_CROPS;
+
+    /** Whether flagged pages are drawn for the web app's report. */
+    @Value("${app.scan.previews:true}")
+    private boolean renderPreviews = true;
 
     /**
      * Ceiling on the page text handed to the analysis layers.
@@ -74,6 +98,7 @@ public class PdfScannerService {
     @Value("${ocr.tessdata.path:}")
     private String tessDataPath;
 
+    /** Pages a document may have; 0 for no limit. */
     @Value("${app.scan.max-pages:50}")
     private int maxPages;
 
@@ -175,14 +200,15 @@ public class PdfScannerService {
      */
     public PdfData processPdf(byte[] pdf, List<Pattern> highlightPatterns) throws IOException {
         try (PDDocument document = load(pdf)) {
-            if (document.getNumberOfPages() > maxPages) {
+            if (maxPages > 0 && document.getNumberOfPages() > maxPages) {
                 throw new IllegalArgumentException("PDF exceeds maximum allowed page count of " + maxPages
                         + " pages (found " + document.getNumberOfPages() + ").");
             }
 
             List<String> limitations = new ArrayList<>();
 
-            HighlightingTextStripper stripper = new HighlightingTextStripper(highlightPatterns);
+            HighlightingTextStripper stripper = new HighlightingTextStripper(highlightPatterns,
+                    new OperatorBudget(textTimeLimit));
             stripper.setSortByPosition(true);
             String extractedText = bounded(stripper.getText(document), MAX_PAGE_TEXT_CHARS,
                     "Page text", limitations);
@@ -201,7 +227,8 @@ public class PdfScannerService {
             List<HighlightingTextStripper.InvisibleLine> invisible = stripper.getInvisibleLines();
             if (!invisible.isEmpty()) {
                 InvisibleTextCheck.Result compared =
-                        new InvisibleTextCheck(previewRenderer, wordReader, lineReader).compare(document, invisible);
+                        new InvisibleTextCheck(previewRenderer, wordReader, lineReader, invisibleTextTimeLimit,
+                                invisibleTextMaxPages, invisibleTextMaxLineCrops).compare(document, invisible);
                 stripper.reportInvisibleLines(line -> compared.copies().contains(line)
                         || compared.rough().contains(line) || compared.unchecked().contains(line));
                 if (!compared.rough().isEmpty()) {
@@ -213,7 +240,7 @@ public class PdfScannerService {
                 if (!compared.unchecked().isEmpty()) {
                     int n = compared.unchecked().size();
                     limitations.add(String.format("%,d %s of invisible text could not be compared with what the "
-                            + "page within the scan's time and page limits, so %s could not be ruled out as hidden text. "
+                            + "page shows within the scan's time and page limits, so %s could not be ruled out as hidden text. "
                             + "%s still checked by the other layers.", n, n == 1 ? "line" : "lines",
                             n == 1 ? "it" : "they", n == 1 ? "Its text was" : "Their text was"));
                 }
@@ -243,8 +270,9 @@ public class PdfScannerService {
                         + bounded(ocrText, MAX_SURFACE_TEXT_CHARS, "OCR text", limitations);
             }
 
-            PdfPreviewRenderer.Previews previews = previewRenderer.render(document, highlightsPerPage,
-                    stripper.getRevealedPerPage());
+            PdfPreviewRenderer.Previews previews = renderPreviews
+                    ? previewRenderer.render(document, highlightsPerPage, stripper.getRevealedPerPage())
+                    : new PdfPreviewRenderer.Previews(List.of(), List.of());
 
             return new PdfData(extractedText, previews.imagesBase64(), visualFindings,
                     structure.findings(), previews.pageNumbers(), limitations, sections);
@@ -336,7 +364,7 @@ public class PdfScannerService {
         // Shared across pages, so an image repeated on every page is read once
         Set<COSBase> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         int incompletePages = 0;
-        OperatorBudget budget = new OperatorBudget(IMAGE_SEARCH_TIME_LIMIT);
+        OperatorBudget budget = new OperatorBudget(imageSearchTimeLimit);
 
         for (int i = 0; i < document.getNumberOfPages(); i++) {
             int pageNumber = i + 1;
@@ -424,7 +452,7 @@ public class PdfScannerService {
                 return;
             }
             Duration timeLeft = Duration.between(java.time.Instant.now(), deadline);
-            if (unavailable || attempted >= maxOcrImages || timeLeft.isNegative() || timeLeft.isZero()) {
+            if (unavailable || (maxOcrImages > 0 && attempted >= maxOcrImages) || timeLeft.isNegative() || timeLeft.isZero()) {
                 return;
             }
             attempted++;

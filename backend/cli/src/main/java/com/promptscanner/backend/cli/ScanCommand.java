@@ -9,6 +9,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,6 +35,11 @@ final class ScanCommand {
               --no-rules    Skip the heuristic rules.
               --json        Print the results as a JSON array, one entry per file:
                             the web API's response with the file name added.
+              --time-limit SECONDS
+                            How long each slow check (text extraction, reading
+                            text in images, comparing invisible text with the
+                            page) may run on one file. Default 300. A file that
+                            needs longer is reported as inconclusive.
               -v, --verbose Log what the scanner is doing.
               -h, --help    Show this help.
               --            Treat everything after this as a file name.
@@ -46,19 +52,32 @@ final class ScanCommand {
               64 the command was used wrongly
             """;
 
-    record Options(List<Path> files, boolean ai, boolean rules, boolean json, boolean verbose, boolean help) {
+    /**
+     * @param timeLimit null for the default in application.properties
+     */
+    record Options(List<Path> files, boolean ai, boolean rules, boolean json, Duration timeLimit,
+                   boolean verbose, boolean help) {
+
+        /** A week: far beyond any real document, and safely inside Duration's range. */
+        static final long MAX_TIME_LIMIT_SECONDS = 7 * 24 * 60 * 60;
 
         static Options parse(List<String> args) {
             List<Path> files = new ArrayList<>();
             boolean ai = false;
             boolean rules = true;
             boolean json = false;
+            Duration timeLimit = null;
             boolean verbose = false;
             boolean help = false;
             boolean optionsEnded = false;
-            for (String arg : args) {
+            for (int i = 0; i < args.size(); i++) {
+                String arg = args.get(i);
                 if (optionsEnded || !arg.startsWith("-") || arg.equals("-")) {
                     files.add(Path.of(arg));
+                    continue;
+                }
+                if (arg.startsWith("--time-limit=")) {
+                    timeLimit = seconds(arg.substring("--time-limit=".length()));
                     continue;
                 }
                 switch (arg) {
@@ -66,6 +85,12 @@ final class ScanCommand {
                     case "--ai" -> ai = true;
                     case "--no-rules" -> rules = false;
                     case "--json" -> json = true;
+                    case "--time-limit" -> {
+                        if (++i == args.size()) {
+                            throw new IllegalArgumentException("--time-limit needs a number of seconds.");
+                        }
+                        timeLimit = seconds(args.get(i));
+                    }
                     case "-v", "--verbose" -> verbose = true;
                     case "-h", "--help" -> help = true;
                     default -> throw new IllegalArgumentException("Unknown option: " + Terminal.safe(arg));
@@ -74,7 +99,21 @@ final class ScanCommand {
             if (!help && files.isEmpty()) {
                 throw new IllegalArgumentException("No files given.");
             }
-            return new Options(List.copyOf(files), ai, rules, json, verbose, help);
+            return new Options(List.copyOf(files), ai, rules, json, timeLimit, verbose, help);
+        }
+
+        private static Duration seconds(String value) {
+            long seconds;
+            try {
+                seconds = Long.parseLong(value);
+            } catch (NumberFormatException e) {
+                seconds = 0;
+            }
+            if (seconds < 1 || seconds > MAX_TIME_LIMIT_SECONDS) {
+                throw new IllegalArgumentException("--time-limit must be a whole number of seconds from 1 to "
+                        + MAX_TIME_LIMIT_SECONDS + ", not " + Terminal.safe(value) + ".");
+            }
+            return Duration.ofSeconds(seconds);
         }
     }
 

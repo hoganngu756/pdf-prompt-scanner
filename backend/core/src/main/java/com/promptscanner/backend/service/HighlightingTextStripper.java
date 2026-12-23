@@ -154,7 +154,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private boolean glyphCapReported = false;
 
     /** Time allowed for extracting the whole document. */
-    private static final Duration TIME_LIMIT = Duration.ofSeconds(15);
+    static final Duration TIME_LIMIT = Duration.ofSeconds(15);
 
     private final OperatorBudget budget;
     private int incompletePages = 0;

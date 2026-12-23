@@ -38,7 +38,9 @@ public class CliApplication {
         }
         boolean colour = out == System.out && System.console() != null && System.getenv("NO_COLOR") == null;
         Report report = options.json() ? new JsonReport(out) : new TextReport(out, colour);
-        try (ConfigurableApplicationContext context = start(options.verbose())) {
+        String[] settings = options.timeLimit() == null ? new String[0]
+                : new String[] {"--app.scan.time-limit=" + options.timeLimit().toSeconds() + "s"};
+        try (ConfigurableApplicationContext context = start(options.verbose(), settings)) {
             return new ScanCommand(context.getBean(ScanOrchestrationService.class), report, err)
                     .run(options);
         }
@@ -46,7 +48,8 @@ public class CliApplication {
 
     /**
      * The user's arguments are never handed to Spring: a file named
-     * {@code --gemini.api.key=...} must be scanned, not read as a setting.
+     * {@code --gemini.api.key=...} must be scanned, not read as a setting. Only
+     * settings built here from parsed options are.
      */
     static ConfigurableApplicationContext start(boolean verbose, String... settings) {
         SpringApplicationBuilder builder = new SpringApplicationBuilder(CliApplication.class)

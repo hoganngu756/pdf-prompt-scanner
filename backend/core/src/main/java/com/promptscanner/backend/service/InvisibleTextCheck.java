@@ -108,10 +108,23 @@ final class InvisibleTextCheck {
     private final WordReader reader;
     private final LineReader lineReader;
 
+    private final Duration timeLimit;
+    private final int maxPages;
+    private final int maxLineCrops;
+
     InvisibleTextCheck(PdfPreviewRenderer renderer, WordReader reader, LineReader lineReader) {
+        this(renderer, reader, lineReader, TIME_LIMIT, MAX_PAGES, MAX_LINE_CROPS);
+    }
+
+    /** @param maxPages and {@code maxLineCrops}: 0 for no limit */
+    InvisibleTextCheck(PdfPreviewRenderer renderer, WordReader reader, LineReader lineReader,
+                       Duration timeLimit, int maxPages, int maxLineCrops) {
         this.renderer = renderer;
         this.reader = reader;
         this.lineReader = lineReader;
+        this.timeLimit = timeLimit;
+        this.maxPages = maxPages;
+        this.maxLineCrops = maxLineCrops;
     }
 
     /**
@@ -132,12 +145,12 @@ final class InvisibleTextCheck {
         for (HighlightingTextStripper.InvisibleLine line : lines) {
             byPage.computeIfAbsent(line.pageIndex(), k -> new ArrayList<>()).add(line);
         }
-        OperatorBudget budget = new OperatorBudget(TIME_LIMIT);
+        OperatorBudget budget = new OperatorBudget(timeLimit);
         int pagesRead = 0;
         int crops = 0;
         boolean outOfTime = false;
         for (Map.Entry<Integer, List<HighlightingTextStripper.InvisibleLine>> page : byPage.entrySet()) {
-            if (outOfTime || pagesRead >= MAX_PAGES || budget.isOutOfTime()) {
+            if (outOfTime || (maxPages > 0 && pagesRead >= maxPages) || budget.isOutOfTime()) {
                 unchecked.addAll(page.getValue());
                 continue;
             }
@@ -158,7 +171,7 @@ final class InvisibleTextCheck {
                     if (best > MAX_EDIT_SHARE) {
                         BufferedImage crop = cropAround(drawn.image(), line.box(), scale);
                         if (crop != null) {
-                            if (crops >= MAX_LINE_CROPS || budget.isOutOfTime()) {
+                            if ((maxLineCrops > 0 && crops >= maxLineCrops) || budget.isOutOfTime()) {
                                 // Might have been cleared by reading it on its own
                                 unchecked.add(line);
                                 continue;

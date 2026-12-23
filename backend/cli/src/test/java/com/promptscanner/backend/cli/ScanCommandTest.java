@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.test.util.ReflectionTestUtils;
+import com.promptscanner.backend.service.PdfScannerService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -20,6 +22,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -288,5 +291,74 @@ class ScanCommandTest {
         assertTrue(run.out().chars().allMatch(c -> c < 0x7f), "every character escaped, so none reach a terminal");
         String quote = json(run).get(0).get("heuristicResult").get("flags").get(0).get("quote").asString();
         assertTrue(quote.contains("\u2014 \u65e5\u672c"), "a parser reads back the document's exact text: " + quote);
+    }
+
+    @Test
+    void parsesTheTimeLimit() {
+        assertEquals(Duration.ofSeconds(60), ScanCommand.Options.parse(List.of("--time-limit", "60", "a.pdf")).timeLimit());
+        assertEquals(Duration.ofSeconds(90), ScanCommand.Options.parse(List.of("--time-limit=90", "a.pdf")).timeLimit());
+        assertEquals(null, ScanCommand.Options.parse(List.of("a.pdf")).timeLimit(), "the default comes from the settings");
+    }
+
+    @Test
+    void rejectsABadTimeLimit() {
+        for (List<String> args : List.of(List.of("--time-limit", "0", "a.pdf"), List.of("--time-limit", "-5", "a.pdf"),
+                List.of("--time-limit", "soon", "a.pdf"), List.of("--time-limit=1.5", "a.pdf"),
+                List.of("--time-limit", "99999999999999999999", "a.pdf"), List.of("a.pdf", "--time-limit"))) {
+            assertThrows(IllegalArgumentException.class, () -> ScanCommand.Options.parse(args), args.toString());
+        }
+        Run run = main("--time-limit", "0", "a.pdf");
+        assertEquals(ScanCommand.EXIT_USAGE, run.exit());
+        assertTrue(run.err().contains("--time-limit must be a whole number of seconds"), run.err());
+    }
+
+    @Test
+    void theServersLimitsAreLifted() {
+        PdfScannerService scanner = context.getBean(PdfScannerService.class);
+
+        assertEquals(0, ReflectionTestUtils.getField(scanner, "maxPages"));
+        assertEquals(0, ReflectionTestUtils.getField(scanner, "maxOcrImages"));
+        assertEquals(0, ReflectionTestUtils.getField(scanner, "invisibleTextMaxPages"));
+        assertEquals(0, ReflectionTestUtils.getField(scanner, "invisibleTextMaxLineCrops"));
+        assertEquals(false, ReflectionTestUtils.getField(scanner, "renderPreviews"));
+        assertEquals(Duration.ofSeconds(300), ReflectionTestUtils.getField(scanner, "ocrTimeLimit"));
+        assertEquals(Duration.ofSeconds(300), ReflectionTestUtils.getField(scanner, "textTimeLimit"));
+    }
+
+    @Test
+    void theTimeLimitReachesEverySlowCheck() {
+        try (ConfigurableApplicationContext limited = CliApplication.start(false, "--gemini.api.key=",
+                "--app.scan.time-limit=42s")) {
+            PdfScannerService scanner = limited.getBean(PdfScannerService.class);
+            for (String field : List.of("ocrTimeLimit", "textTimeLimit", "imageSearchTimeLimit", "invisibleTextTimeLimit")) {
+                assertEquals(Duration.ofSeconds(42), ReflectionTestUtils.getField(scanner, field), field);
+            }
+            assertEquals(Duration.ofSeconds(42), ReflectionTestUtils.getField(
+                    limited.getBean(com.promptscanner.backend.service.PdfStructureScanner.class), "appearanceTimeLimit"));
+        }
+    }
+
+    @Test
+    void scansADocumentOverTheServersPageLimit() throws IOException {
+        Path big = dir.resolve("big.pdf");
+        try (PDDocument doc = new PDDocument()) {
+            for (int i = 0; i < 60; i++) {
+                doc.addPage(new PDPage());
+            }
+            doc.save(big.toFile());
+        }
+
+        Run run = scan(big.toString());
+
+        assertEquals("", run.err());
+        assertTrue(run.exit() != ScanCommand.EXIT_ERROR, run.out());
+    }
+
+    @Test
+    void theTimeLimitIsPassedToTheEngine() {
+        // Through the entry point: a scan with a short limit still completes
+        Run run = main("--time-limit", "5", clean.toString());
+
+        assertEquals(ScanCommand.EXIT_CLEAN, run.exit(), run.err());
     }
 }
