@@ -13,7 +13,7 @@ class CliApplicationTest {
 
     @Test
     void startsTheEngineWithoutAWebServer() {
-        try (ConfigurableApplicationContext context = CliApplication.start("--gemini.api.key=")) {
+        try (ConfigurableApplicationContext context = CliApplication.start(false, "--gemini.api.key=")) {
             assertNotNull(context.getBean(ScanOrchestrationService.class));
             assertFalse(context.getBean(HeuristicRuleProperties.class).getRules().isEmpty(),
                     "the rules from core's heuristic-rules.yml should load");
