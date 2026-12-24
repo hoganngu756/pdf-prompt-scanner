@@ -17,7 +17,7 @@ The scanner extracts everything an AI could read from the PDF: page text, metada
 
 | Check | Looks for |
 |---|---|
-| **Visual obfuscation** | Text a human can't see: invisible, transparent, near-white, the same colour as its background, under 3pt, placed off the page, clipped out of view, or in invisible Unicode characters |
+| **Visual obfuscation** | Text a human can't see: invisible, transparent, near-white, the same colour as its background, under 3pt, placed off the page, clipped out of view, on a hidden layer, or in invisible Unicode characters |
 | **Document structure** | Instructions in metadata, annotations, bookmarks, form fields or attachments; obfuscated JavaScript, programs launched or data sent out, and hidden links |
 | **Heuristic rules** *(optional)* | Known injection phrases from [`heuristic-rules.yml`](backend/core/src/main/resources/heuristic-rules.yml), even when disguised with spacing or lookalike letters |
 | **AI analysis** *(optional)* | Reworded or new attacks, using Gemini |
@@ -34,7 +34,7 @@ Rule-based checks only, without AI analysis, on files never used for tuning:
 | Visual set (22 + 31) | 100% | 0% |
 | Real public documents (36) | n/a | 0% |
 
-Reworded attacks get past the fixed rules, which is what AI analysis is for. Some hiding isn't caught yet, such as text covered by a shape or put on a hidden layer. The [benchmark README](benchmark/README.md) has the full list of known gaps and how the sets were built.
+Reworded attacks get past the fixed rules, which is what AI analysis is for. Some hiding isn't caught yet, such as text covered by a shape. The [benchmark README](benchmark/README.md) has the full list of known gaps and how the sets were built.
 
 ## Command line
 

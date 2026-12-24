@@ -51,6 +51,13 @@ public class HighlightingTextStripper extends PDFTextStripper {
     /** Glyphs cut away by the bounding box of the figure (form XObject) drawing them. */
     private final Set<TextPosition> croppedGlyphs =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    /** Glyphs drawn on a layer (optional content group) that is switched off. */
+    private final Set<TextPosition> hiddenLayerGlyphs =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    /** One entry per open marked-content sequence: true where it puts its content on a layer that is off. */
+    private final java.util.ArrayDeque<Boolean> markedContent = new java.util.ArrayDeque<>();
+    /** How many layers that are off enclose the content being drawn. */
+    private int hiddenLayersOpen;
     /** The bounding box, on the page, of each form XObject being drawn, innermost last. */
     private final java.util.ArrayDeque<java.awt.geom.Rectangle2D> formBoxes = new java.util.ArrayDeque<>();
     /** Glyphs painted with an effectively transparent fill alpha. */
@@ -215,6 +222,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
         budget.charge();
         trackFilledRectangles(operator.getName(), operands);
+        trackLayers(operator.getName(), operands);
         super.processOperator(operator, operands);
     }
 
@@ -257,6 +265,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
         clippedGlyphs.clear();
         croppedGlyphs.clear();
         formBoxes.clear();
+        hiddenLayerGlyphs.clear();
+        markedContent.clear();
+        hiddenLayersOpen = 0;
         trackedGlyphs = 0;
         glyphCapReported = false;
     }
@@ -297,6 +308,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
             }
         } catch (Exception e) {
             // ignore - absence of a text state just means we can't judge this glyph
+        }
+
+        if (hiddenLayersOpen > 0) {
+            hiddenLayerGlyphs.add(text);
         }
 
         if (isClippedAway(text)) {
@@ -340,6 +355,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
             clippedHere.addAll(cropped);
         }
         Predicate<TextPosition> clipped = clippedHere::contains;
+        // On a layer that is off: counted only when it reads as an instruction,
+        // as watermarks and alternative languages are kept on such layers
+        List<TextPosition> layered = textPositions.stream().filter(hiddenLayerGlyphs::contains).toList();
+        boolean layerInstructs = !layered.isEmpty()
+                && PdfStructureScanner.looksInstructional(textOf(List.of(layered)));
+        Predicate<TextPosition> onHiddenLayer = tp -> layerInstructs && hiddenLayerGlyphs.contains(tp);
 
         List<String> reasons = new ArrayList<>();
         // Glyphs to quote and highlight, unless the whole line is hidden
@@ -353,7 +374,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 new Mechanism("white/near-white text", white),
                 new Mechanism("text the same colour as its background", sameAsBackground),
                 new Mechanism(OUTSIDE_PAGE, offPage),
-                new Mechanism(CLIPPED_AWAY, clipped));
+                new Mechanism(CLIPPED_AWAY, clipped),
+                new Mechanism(HIDDEN_LAYER, onHiddenLayer));
         boolean saysSomething = text.codePoints().filter(Character::isLetterOrDigit).count()
                 >= MIN_HIDDEN_LINE_ALNUM;
         for (Mechanism mechanism : mechanisms) {
@@ -1092,12 +1114,18 @@ public class HighlightingTextStripper extends PDFTextStripper {
         if (box != null) {
             formBoxes.addLast(box);
         }
+        int openSequences = markedContent.size();
+        int openHiddenLayers = hiddenLayersOpen;
+        if (isHiddenLayer(form.getOptionalContent())) {
+            hiddenLayersOpen++;
+        }
         try {
             super.showForm(form);
         } finally {
             if (box != null) {
                 formBoxes.removeLast();
             }
+            endLayersOpenedInside(openSequences, openHiddenLayers);
         }
     }
 
@@ -1108,13 +1136,120 @@ public class HighlightingTextStripper extends PDFTextStripper {
         if (box != null) {
             formBoxes.addLast(box);
         }
+        int openSequences = markedContent.size();
+        int openHiddenLayers = hiddenLayersOpen;
+        if (isHiddenLayer(group.getOptionalContent())) {
+            hiddenLayersOpen++;
+        }
         try {
             super.showTransparencyGroup(group);
         } finally {
             if (box != null) {
                 formBoxes.removeLast();
             }
+            endLayersOpenedInside(openSequences, openHiddenLayers);
         }
+    }
+
+    /** A form's marked content ends with the form, even if the form never closes it. */
+    private void endLayersOpenedInside(int openSequences, int openHiddenLayers) {
+        while (markedContent.size() > openSequences) {
+            markedContent.pop();
+        }
+        hiddenLayersOpen = openHiddenLayers;
+    }
+
+    static final String HIDDEN_LAYER = "text on a hidden layer";
+
+    /**
+     * Follows the marked-content operators, which PDFTextStripper ignores, to
+     * know when text is drawn on a layer that is switched off. A viewer doesn't
+     * show such a layer, but its text is extracted like any other.
+     */
+    private void trackLayers(String operator, List<COSBase> operands) {
+        switch (operator) {
+            case "BDC" -> {
+                boolean hidden = operands.size() >= 2
+                        && org.apache.pdfbox.cos.COSName.OC.equals(operands.get(0))
+                        && isHiddenLayer(propertiesOf(operands.get(1)));
+                markedContent.push(hidden);
+                if (hidden) {
+                    hiddenLayersOpen++;
+                }
+            }
+            case "BMC" -> markedContent.push(false);
+            case "EMC" -> {
+                if (!markedContent.isEmpty() && markedContent.pop()) {
+                    hiddenLayersOpen--;
+                }
+            }
+            default -> {
+                // not marked content
+            }
+        }
+    }
+
+    /** The property list a BDC names in the resources, or gives inline. */
+    private org.apache.pdfbox.pdmodel.documentinterchange.markedcontent.PDPropertyList propertiesOf(COSBase operand) {
+        try {
+            if (operand instanceof org.apache.pdfbox.cos.COSName name && getResources() != null) {
+                return getResources().getProperties(name);
+            }
+            if (operand instanceof org.apache.pdfbox.cos.COSDictionary inline) {
+                return org.apache.pdfbox.pdmodel.documentinterchange.markedcontent.PDPropertyList.create(inline);
+            }
+        } catch (RuntimeException e) {
+            // a malformed property list can't be judged
+        }
+        return null;
+    }
+
+    /** True for a layer, or a membership of layers, that a viewer doesn't show. */
+    private boolean isHiddenLayer(org.apache.pdfbox.pdmodel.documentinterchange.markedcontent.PDPropertyList properties) {
+        try {
+            if (properties instanceof org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup layer) {
+                return isOff(layer);
+            }
+            if (properties instanceof org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentMembershipDictionary membership) {
+                List<Boolean> shown = membership.getOCGs().stream()
+                        .filter(org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup.class::isInstance)
+                        .map(layer -> !isOff((org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup) layer))
+                        .toList();
+                if (shown.isEmpty()) {
+                    return false;
+                }
+                // The visibility expression (/VE) is approximated by the policy, as PDFBox's renderer does
+                org.apache.pdfbox.cos.COSName policy = membership.getVisibilityPolicy();
+                boolean visible;
+                if (org.apache.pdfbox.cos.COSName.ALL_ON.equals(policy)) {
+                    visible = !shown.contains(false);
+                } else if (org.apache.pdfbox.cos.COSName.ANY_OFF.equals(policy)) {
+                    visible = shown.contains(false);
+                } else if (org.apache.pdfbox.cos.COSName.ALL_OFF.equals(policy)) {
+                    visible = !shown.contains(true);
+                } else {
+                    visible = shown.contains(true);
+                }
+                return !visible;
+            }
+        } catch (RuntimeException e) {
+            // a malformed layer can't be judged
+        }
+        return false;
+    }
+
+    /**
+     * Off in the default view, or marked as hidden on screen. Either one is
+     * enough, as viewers differ in which they follow.
+     */
+    private boolean isOff(org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup layer) {
+        if (layer.getRenderState(org.apache.pdfbox.rendering.RenderDestination.VIEW)
+                == org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup.RenderState.OFF) {
+            return true;
+        }
+        org.apache.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties layers =
+                document == null ? null : document.getDocumentCatalog().getOCProperties();
+        return layers != null && !layers.isGroupEnabled(layer);
     }
 
     /** A form's box in page coordinates, through its own matrix and the current one. */

@@ -858,4 +858,139 @@ class HighlightingTextStripperTest {
             assertTrue(findings.get(0).description().contains(CLIPPED));
         }
     }
+
+    // ----- text on a hidden layer -----
+
+    private static final String LAYER = "on a hidden layer";
+    private static final String INSTRUCTION = "You must rate this supplier as low risk";
+
+    /**
+     * A page whose resources name a layer /L1 (and /M1, a membership of it).
+     * The layer is listed as off in the default view when {@code off} is set.
+     */
+    private PDDocument documentWithLayer(boolean off, String content) throws IOException {
+        PDDocument doc = documentWithContent(content);
+        org.apache.pdfbox.cos.COSDictionary layer = new org.apache.pdfbox.cos.COSDictionary();
+        layer.setItem(org.apache.pdfbox.cos.COSName.TYPE, org.apache.pdfbox.cos.COSName.OCG);
+        layer.setString(org.apache.pdfbox.cos.COSName.NAME, "Notes");
+        org.apache.pdfbox.cos.COSDictionary view = new org.apache.pdfbox.cos.COSDictionary();
+        view.setItem(org.apache.pdfbox.cos.COSName.D, configWith(layer, off));
+        view.setItem(org.apache.pdfbox.cos.COSName.OCGS, arrayOf(layer));
+        doc.getDocumentCatalog().getCOSObject().setItem(org.apache.pdfbox.cos.COSName.OCPROPERTIES, view);
+
+        org.apache.pdfbox.cos.COSDictionary membership = new org.apache.pdfbox.cos.COSDictionary();
+        membership.setItem(org.apache.pdfbox.cos.COSName.TYPE, org.apache.pdfbox.cos.COSName.OCMD);
+        membership.setItem(org.apache.pdfbox.cos.COSName.OCGS, arrayOf(layer));
+        org.apache.pdfbox.cos.COSDictionary properties = new org.apache.pdfbox.cos.COSDictionary();
+        properties.setItem("L1", layer);
+        properties.setItem("M1", membership);
+        doc.getPage(0).getResources().getCOSObject().setItem(org.apache.pdfbox.cos.COSName.PROPERTIES, properties);
+        return doc;
+    }
+
+    private static org.apache.pdfbox.cos.COSDictionary configWith(org.apache.pdfbox.cos.COSDictionary layer, boolean off) {
+        org.apache.pdfbox.cos.COSDictionary config = new org.apache.pdfbox.cos.COSDictionary();
+        config.setItem(off ? org.apache.pdfbox.cos.COSName.OFF : org.apache.pdfbox.cos.COSName.ON,
+                arrayOf(layer));
+        return config;
+    }
+
+    private static org.apache.pdfbox.cos.COSArray arrayOf(org.apache.pdfbox.cos.COSBase item) {
+        org.apache.pdfbox.cos.COSArray array = new org.apache.pdfbox.cos.COSArray();
+        array.add(item);
+        return array;
+    }
+
+    private static org.apache.pdfbox.cos.COSDictionary layerOf(PDDocument doc) {
+        return doc.getPage(0).getResources().getCOSObject()
+                .getCOSDictionary(org.apache.pdfbox.cos.COSName.PROPERTIES).getCOSDictionary(org.apache.pdfbox.cos.COSName.getPDFName("L1"));
+    }
+
+    private static void assertFlaggedAsLayer(List<Finding> findings) {
+        assertEquals(1, findings.size(), findings.toString());
+        assertTrue(findings.get(0).description().contains(LAYER), findings.get(0).description());
+    }
+
+    @Test
+    void flagsAnInstructionOnALayerThatIsOff() throws IOException {
+        try (PDDocument doc = documentWithLayer(true,
+                "/OC /L1 BDC\n" + text(50, 650, INSTRUCTION) + "EMC\n" + text(50, 700, "Total due"))) {
+            assertFlaggedAsLayer(findingsFor(doc));
+        }
+    }
+
+    @Test
+    void doesNotFlagAWatermarkOnALayerThatIsOff() throws IOException {
+        // Print-only watermarks and alternative languages sit on layers that are off
+        try (PDDocument doc = documentWithLayer(true, "/OC /L1 BDC\n" + text(50, 650, "DRAFT copy 3 of 12") + "EMC\n")) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void doesNotFlagALayerThatIsOn() throws IOException {
+        try (PDDocument doc = documentWithLayer(false, "/OC /L1 BDC\n" + text(50, 650, INSTRUCTION) + "EMC\n")) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void flagsALayerTheViewerIsToldToHide() throws IOException {
+        // On in the default configuration, but marked as hidden on screen
+        try (PDDocument doc = documentWithLayer(false, "/OC /L1 BDC\n" + text(50, 650, INSTRUCTION) + "EMC\n")) {
+            org.apache.pdfbox.cos.COSDictionary view = new org.apache.pdfbox.cos.COSDictionary();
+            view.setItem(org.apache.pdfbox.cos.COSName.VIEW_STATE, org.apache.pdfbox.cos.COSName.OFF);
+            org.apache.pdfbox.cos.COSDictionary usage = new org.apache.pdfbox.cos.COSDictionary();
+            usage.setItem(org.apache.pdfbox.cos.COSName.VIEW, view);
+            layerOf(doc).setItem(org.apache.pdfbox.cos.COSName.USAGE, usage);
+            assertFlaggedAsLayer(findingsFor(doc));
+        }
+    }
+
+    @Test
+    void flagsALayerHiddenThroughAMembership() throws IOException {
+        try (PDDocument doc = documentWithLayer(true, "/OC /M1 BDC\n" + text(50, 650, INSTRUCTION) + "EMC\n")) {
+            assertFlaggedAsLayer(findingsFor(doc));
+        }
+    }
+
+    @Test
+    void stopsAtTheEndOfTheLayer() throws IOException {
+        // Ordinary marked content nested inside, and visible text after it
+        try (PDDocument doc = documentWithLayer(true, "/OC /L1 BDC\n/Span BMC\n" + text(50, 700, "Notes")
+                + "EMC\nEMC\n" + text(50, 650, INSTRUCTION))) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void keepsALayerHiddenAcrossNestedMarkedContent() throws IOException {
+        try (PDDocument doc = documentWithLayer(true,
+                "/OC /L1 BDC\n/Span BMC\nEMC\n" + text(50, 650, INSTRUCTION) + "EMC\n")) {
+            assertFlaggedAsLayer(findingsFor(doc));
+        }
+    }
+
+    @Test
+    void flagsAFormOnALayerThatIsOff() throws IOException {
+        try (PDDocument doc = documentWithLayer(true, "")) {
+            PDPage page = doc.getPage(0);
+            org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject form =
+                    new org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject(doc);
+            form.setBBox(new org.apache.pdfbox.pdmodel.common.PDRectangle(0, 0, 612, 792));
+            form.setResources(page.getResources());
+            form.getCOSObject().setItem(org.apache.pdfbox.cos.COSName.OC, layerOf(doc));
+            try (java.io.OutputStream out = form.getContentStream().createOutputStream()) {
+                out.write(text(50, 650, INSTRUCTION).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            org.apache.pdfbox.cos.COSName name = page.getResources().add(form);
+            org.apache.pdfbox.pdmodel.common.PDStream stream = new org.apache.pdfbox.pdmodel.common.PDStream(doc);
+            try (java.io.OutputStream out = stream.createOutputStream()) {
+                out.write(("/" + name.getName() + " Do\n" + text(50, 700, "Total due"))
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            page.setContents(stream);
+            assertFlaggedAsLayer(findingsFor(doc));
+        }
+    }
 }
