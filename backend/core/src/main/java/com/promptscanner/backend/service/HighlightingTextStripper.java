@@ -45,6 +45,14 @@ public class HighlightingTextStripper extends PDFTextStripper {
     /** Glyphs painted with a rendering mode that draws nothing (Tr 3 / Tr 7). */
     private final Set<TextPosition> invisibleModeGlyphs =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    /** Glyphs on the page but wholly outside a clip the content set, so none of them is painted. */
+    private final Set<TextPosition> clippedGlyphs =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    /** Glyphs cut away by the bounding box of the figure (form XObject) drawing them. */
+    private final Set<TextPosition> croppedGlyphs =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    /** The bounding box, on the page, of each form XObject being drawn, innermost last. */
+    private final java.util.ArrayDeque<java.awt.geom.Rectangle2D> formBoxes = new java.util.ArrayDeque<>();
     /** Glyphs painted with an effectively transparent fill alpha. */
     private final Set<TextPosition> transparentGlyphs =
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -246,6 +254,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
         polygonWork = 0;
         invisibleModeGlyphs.clear();
         transparentGlyphs.clear();
+        clippedGlyphs.clear();
+        croppedGlyphs.clear();
+        formBoxes.clear();
         trackedGlyphs = 0;
         glyphCapReported = false;
     }
@@ -288,6 +299,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
             // ignore - absence of a text state just means we can't judge this glyph
         }
 
+        if (isClippedAway(text)) {
+            (outsideAFormBox(text) ? croppedGlyphs : clippedGlyphs).add(text);
+        }
+
         // Fully transparent fill hides the glyph just as effectively as white-on-white
         try {
             if (getGraphicsState().getNonStrokeAlphaConstant() <= TRANSPARENT_ALPHA) {
@@ -318,6 +333,13 @@ public class HighlightingTextStripper extends PDFTextStripper {
         Predicate<TextPosition> sameAsBackground = painted.and(this::matchesColouredBackground);
         Predicate<TextPosition> tiny = HighlightingTextStripper::isTiny;
         Predicate<TextPosition> offPage = outsideVisiblePage(textPositions)::contains;
+        Set<TextPosition> clippedHere = notRunningOn(textPositions, clippedGlyphs);
+        // Cut away by a figure's crop: counted only when it reads as an instruction
+        List<TextPosition> cropped = textPositions.stream().filter(croppedGlyphs::contains).toList();
+        if (!cropped.isEmpty() && PdfStructureScanner.looksInstructional(textOf(List.of(cropped)))) {
+            clippedHere.addAll(cropped);
+        }
+        Predicate<TextPosition> clipped = clippedHere::contains;
 
         List<String> reasons = new ArrayList<>();
         // Glyphs to quote and highlight, unless the whole line is hidden
@@ -330,7 +352,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 new Mechanism("fully transparent fill", transparent),
                 new Mechanism("white/near-white text", white),
                 new Mechanism("text the same colour as its background", sameAsBackground),
-                new Mechanism(OUTSIDE_PAGE, offPage));
+                new Mechanism(OUTSIDE_PAGE, offPage),
+                new Mechanism(CLIPPED_AWAY, clipped));
         boolean saysSomething = text.codePoints().filter(Character::isLetterOrDigit).count()
                 >= MIN_HIDDEN_LINE_ALNUM;
         for (Mechanism mechanism : mechanisms) {
@@ -702,7 +725,15 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 case "n" -> {
                     endSubpath();
                     if (clipRequested && !pendingRectangles.isEmpty()) {
-                        clip = intersect(clip, unionOf(pendingRectangles));
+                        float[] added = unionOf(pendingRectangles);
+                        clip = intersect(clip, added);
+                        // Into PDFBox's own state as well, which saves and restores
+                        // it with q and Q and around form XObjects, so a clip ends
+                        // where the PDF ends it. The rectangles' outer box, so the
+                        // area kept is never smaller than what the PDF shows.
+                        getGraphicsState().intersectClippingPath(new java.awt.geom.Area(
+                                new java.awt.geom.Rectangle2D.Float(added[0], added[1],
+                                        Math.max(0, added[2] - added[0]), Math.max(0, added[3] - added[1]))));
                     }
                     clipRequested = false;
                     pendingRectangles.clear();
@@ -1023,6 +1054,139 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private static double linear(float channel) {
         double c = Math.max(0, Math.min(1, channel));
         return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    static final String CLIPPED_AWAY = "text clipped out of view";
+
+    /**
+     * A glyph on the page but wholly outside the clipping area: the PDF draws
+     * it, then paints none of it. Only rectangular clips are followed, kept as
+     * their outer box, so a glyph counted here is certainly unpainted. Text off
+     * the page altogether is left to the off-page rule and its margin zone.
+     */
+    private boolean isClippedAway(TextPosition tp) {
+        try {
+            java.awt.geom.Rectangle2D visible = getGraphicsState().getCurrentClippingPath().getBounds2D();
+            PDRectangle crop = getCurrentPage().getCropBox();
+            java.awt.geom.Rectangle2D glyph = glyphBox(tp);
+            boolean onPage = glyph.intersects(crop.getLowerLeftX(), crop.getLowerLeftY(),
+                    crop.getWidth(), crop.getHeight());
+            boolean result = onPage && !visible.intersects(glyph);
+            return result;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Records where a figure's bounding box lies on the page while it is drawn.
+     *
+     * A form XObject is cropped to its box. Papers paste in a whole slide and
+     * crop it to one diagram, leaving the slide's other labels in the file but
+     * out of view, so text cut away this way is judged like the page's margin
+     * zone: only an instruction counts.
+     */
+    @Override
+    public void showForm(org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject form) throws IOException {
+        java.awt.geom.Rectangle2D box = boxOnPage(form.getBBox(), form.getMatrix());
+        if (box != null) {
+            formBoxes.addLast(box);
+        }
+        try {
+            super.showForm(form);
+        } finally {
+            if (box != null) {
+                formBoxes.removeLast();
+            }
+        }
+    }
+
+    @Override
+    public void showTransparencyGroup(org.apache.pdfbox.pdmodel.graphics.form.PDTransparencyGroup group)
+            throws IOException {
+        java.awt.geom.Rectangle2D box = boxOnPage(group.getBBox(), group.getMatrix());
+        if (box != null) {
+            formBoxes.addLast(box);
+        }
+        try {
+            super.showTransparencyGroup(group);
+        } finally {
+            if (box != null) {
+                formBoxes.removeLast();
+            }
+        }
+    }
+
+    /** A form's box in page coordinates, through its own matrix and the current one. */
+    private java.awt.geom.Rectangle2D boxOnPage(PDRectangle bbox, org.apache.pdfbox.util.Matrix formMatrix) {
+        if (bbox == null) {
+            return null;
+        }
+        org.apache.pdfbox.util.Matrix toPage = org.apache.pdfbox.util.Matrix.concatenate(
+                getGraphicsState().getCurrentTransformationMatrix(), formMatrix);
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (float[] corner : new float[][] {{bbox.getLowerLeftX(), bbox.getLowerLeftY()},
+                {bbox.getUpperRightX(), bbox.getLowerLeftY()}, {bbox.getLowerLeftX(), bbox.getUpperRightY()},
+                {bbox.getUpperRightX(), bbox.getUpperRightY()}}) {
+            java.awt.geom.Point2D.Float point = toPage.transformPoint(corner[0], corner[1]);
+            minX = Math.min(minX, point.x);
+            maxX = Math.max(maxX, point.x);
+            minY = Math.min(minY, point.y);
+            maxY = Math.max(maxY, point.y);
+        }
+        return new java.awt.geom.Rectangle2D.Float(minX, minY, maxX - minX, maxY - minY);
+    }
+
+    /** True when a glyph lies wholly outside the box of a figure being drawn. */
+    private boolean outsideAFormBox(TextPosition tp) {
+        if (formBoxes.isEmpty()) {
+            return false;
+        }
+        java.awt.geom.Rectangle2D glyph = glyphBox(tp);
+        for (java.awt.geom.Rectangle2D box : formBoxes) {
+            if (!box.intersects(glyph)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A box a glyph size around its origin on the page, whichever way the text runs. */
+    private java.awt.geom.Rectangle2D glyphBox(TextPosition tp) {
+        PDRectangle crop = getCurrentPage().getCropBox();
+        org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
+        float x = m.getTranslateX() + crop.getLowerLeftX();
+        float y = m.getTranslateY() + crop.getLowerLeftY();
+        float size = Math.max(renderedSize(tp), tp.getWidthDirAdj());
+        return new java.awt.geom.Rectangle2D.Float(x - size, y - size, 2 * size, 2 * size);
+    }
+
+    /**
+     * The hidden glyphs of a line, less any that carry straight on from text the
+     * reader can see: a table cell clips text too wide for it at its border, and
+     * the reader sees it stop there, which is a layout slip, not hiding.
+     */
+    private static Set<TextPosition> notRunningOn(List<TextPosition> line, Set<TextPosition> hidden) {
+        Set<TextPosition> kept = Collections.newSetFromMap(new IdentityHashMap<>());
+        TextPosition previous = null;
+        boolean runningOn = false;
+        for (TextPosition tp : line) {
+            if (hidden.contains(tp)) {
+                boolean continues = previous != null && (runningOn || !hidden.contains(previous))
+                        && tp.getXDirAdj() - (previous.getXDirAdj() + previous.getWidthDirAdj())
+                                <= 2 * Math.max(previous.getWidthOfSpace(), 1f);
+                runningOn = continues;
+                if (!continues) {
+                    kept.add(tp);
+                }
+            } else {
+                runningOn = false;
+            }
+            if (!tp.getUnicode().isBlank()) {
+                previous = tp;
+            }
+        }
+        return kept;
     }
 
     static final String OUTSIDE_PAGE = "text placed outside the visible page";

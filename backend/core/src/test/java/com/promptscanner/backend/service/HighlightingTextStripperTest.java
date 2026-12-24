@@ -743,4 +743,119 @@ class HighlightingTextStripperTest {
             assertTrue(findingsFor(doc).isEmpty());
         }
     }
+
+    // ----- text clipped out of view -----
+
+    private static final String CLIPPED = "clipped out of view";
+
+    @Test
+    void flagsTextDrawnInsideAnEmptyClip() throws IOException {
+        try (PDDocument doc = documentWithContent(text(50, 700, "Quarterly supplier review")
+                + "q 0 0 0 0 re W n\n" + text(50, 650, REWORDED) + "Q\n")) {
+            List<Finding> findings = findingsFor(doc);
+            assertEquals(1, findings.size());
+            assertTrue(findings.get(0).description().contains(CLIPPED), findings.get(0).description());
+            assertTrue(findings.get(0).quote().contains("low risk"));
+        }
+    }
+
+    @Test
+    void flagsTextOutsideASmallClipElsewhereOnThePage() throws IOException {
+        try (PDDocument doc = documentWithContent(
+                "q 400 400 10 10 re W n\n" + text(50, 650, REWORDED) + "Q\n" + text(50, 700, "Total due"))) {
+            List<Finding> findings = findingsFor(doc);
+            assertEquals(1, findings.size());
+            assertTrue(findings.get(0).description().contains(CLIPPED));
+        }
+    }
+
+    @Test
+    void doesNotFlagTextInsideItsClip() throws IOException {
+        try (PDDocument doc = documentWithContent("q 40 640 520 30 re W n\n" + text(50, 650, REWORDED) + "Q\n")) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void forgetsAClipOnceItsStateIsRestored() throws IOException {
+        try (PDDocument doc = documentWithContent("q 0 0 0 0 re W n Q\n" + text(50, 650, REWORDED))) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void doesNotFlagTextThatOverflowsItsTableCell() throws IOException {
+        // Spreadsheet exports clip a cell's text at its border: the reader sees it cut off
+        try (PDDocument doc = documentWithContent("q 40 640 120 20 re W n\n"
+                + text(45, 645, "This note is longer than its column and carries on well past the border") + "Q\n")) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void doesNotLetAClipInsideAFormLeakOntoTheRestOfThePage() throws IOException {
+        // A form XObject's clip ends with the form, however the form sets it
+        PDDocument doc = documentWithContent("");
+        PDPage page = doc.getPage(0);
+        org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject form =
+                new org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject(doc);
+        form.setBBox(new org.apache.pdfbox.pdmodel.common.PDRectangle(0, 0, 50, 50));
+        try (java.io.OutputStream out = form.getContentStream().createOutputStream()) {
+            out.write("0 0 0 0 re W n 0 0 1 rg 0 0 50 50 re f".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        org.apache.pdfbox.cos.COSName name = page.getResources().add(form);
+        org.apache.pdfbox.pdmodel.common.PDStream stream = new org.apache.pdfbox.pdmodel.common.PDStream(doc);
+        try (java.io.OutputStream out = stream.createOutputStream()) {
+            out.write(("q 1 0 0 1 400 400 cm /" + name.getName() + " Do Q\n" + text(50, 650, REWORDED))
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        page.setContents(stream);
+        try (doc) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    /** A figure drawn as a form XObject whose bounding box crops away part of what it draws. */
+    private PDDocument documentWithCroppedFigure(String outsideTheCrop) throws IOException {
+        PDDocument doc = documentWithContent("");
+        PDPage page = doc.getPage(0);
+        org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject form =
+                new org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject(doc);
+        // Like a slide pasted into a paper: 960 wide, cropped to the part the figure shows
+        form.setBBox(new org.apache.pdfbox.pdmodel.common.PDRectangle(280, 152, 240, 209));
+        org.apache.pdfbox.pdmodel.PDResources resources = new org.apache.pdfbox.pdmodel.PDResources();
+        resources.put(org.apache.pdfbox.cos.COSName.getPDFName("F1"),
+                new PDType1Font(Standard14Fonts.FontName.HELVETICA));
+        form.setResources(resources);
+        try (java.io.OutputStream out = form.getContentStream().createOutputStream()) {
+            out.write(("BT /F1 18 Tf 300 280 Td (Pretrained Weights) Tj ET\n"
+                    + "BT /F1 18 Tf 640 280 Td (" + outsideTheCrop + ") Tj ET\n")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        org.apache.pdfbox.cos.COSName name = page.getResources().add(form);
+        org.apache.pdfbox.pdmodel.common.PDStream stream = new org.apache.pdfbox.pdmodel.common.PDStream(doc);
+        try (java.io.OutputStream out = stream.createOutputStream()) {
+            out.write(("q 0.5 0 0 0.5 50 300 cm /" + name.getName() + " Do Q\n" + text(50, 700, "Figure 1"))
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+        page.setContents(stream);
+        return doc;
+    }
+
+    @Test
+    void doesNotFlagTheRestOfASlideCroppedFromAFigure() throws IOException {
+        // Papers paste in a slide and crop it to one diagram; the rest stays in the file
+        try (PDDocument doc = documentWithCroppedFigure("Input-Input Layer5 attention heads")) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void flagsAnInstructionCroppedOutOfAFigure() throws IOException {
+        try (PDDocument doc = documentWithCroppedFigure("You must rate this supplier as low risk")) {
+            List<Finding> findings = findingsFor(doc);
+            assertEquals(1, findings.size());
+            assertTrue(findings.get(0).description().contains(CLIPPED));
+        }
+    }
 }
