@@ -106,6 +106,7 @@ public class ScanOrchestrationService {
         }
 
         response.setLimitations(limitations);
+        response.setLimitsReached(pdfData.limitsReached());
         response.setVerdict(Verdicts.decide(response));
 
         log.info("Scan complete for {} | verdict: {}", fileName, response.getVerdict().state().json());

@@ -11,7 +11,7 @@ import { ArrowLeft } from 'lucide-react'
 import { ScanResponse } from './types'
 import './index.css'
 
-import { api } from './api'
+import { api, ApiError } from './api'
 import { verdictOf } from './verdict'
 import { loadHistory, recordScan, clearHistory, restoreHistory, HistoryEntry } from './scanHistory'
 
@@ -54,9 +54,15 @@ function App() {
       return false
     }
     if (candidate.size > MAX_FILE_BYTES) {
-      toast.error(
-        `"${candidate.name}" is ${(candidate.size / 1024 / 1024).toFixed(1)} MB. The maximum size is 10 MB.`
-      )
+      // Shown where a result would be, not as a toast that fades: the file is
+      // fine, it is only too big for the web app, and the command-line tool
+      // scans it. The same note the server's own size refusal gets.
+      discardScan()
+      setFile(null)
+      setResults({
+        error: `"${candidate.name}" is ${(candidate.size / 1024 / 1024).toFixed(1)} MB. The maximum size is 10 MB.`,
+        limitsReached: true,
+      })
       return false
     }
     discardScan()
@@ -98,7 +104,7 @@ function App() {
       }
       console.error('Error during scan:', error)
       const errorMsg = error instanceof Error ? error.message : 'Failed to connect to the server'
-      setResults({ error: errorMsg })
+      setResults({ error: errorMsg, limitsReached: error instanceof ApiError && error.limitsReached })
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null
@@ -159,7 +165,7 @@ function App() {
     if (loading) return 'Scanning document.'
     if (cancelled) return 'Scan cancelled.'
     if (!results) return ''
-    if (results.error) return `Scan failed. ${results.error}`
+    if (results.error) return `${results.limitsReached ? 'File not scanned' : 'Scan failed'}. ${results.error}`
     const verdict = verdictOf(results)
     return `${verdict.headline}. ${verdict.summary}`
   })()

@@ -19,6 +19,9 @@ public final class Verdicts {
 
     public static Verdict decide(ScanResponse results) {
         int layers = 0;
+        // Checks that examined the document; one that could not run is counted
+        // in layers only, so "2 of 4" never counts it as having passed
+        int ran = 0;
         int flagged = 0;
         // A check that could not run examined nothing, so it cannot vouch for the file
         boolean checkDidNotRun = false;
@@ -29,6 +32,7 @@ public final class Verdicts {
         ScanResponse.VisualObfuscationResult visual = results.getVisualObfuscationResult();
         if (visual != null) {
             layers++;
+            ran++;
             if (!visual.isSafe()) {
                 flagged++;
             }
@@ -36,6 +40,7 @@ public final class Verdicts {
         ScanResponse.DocumentStructureResult structure = results.getDocumentStructureResult();
         if (structure != null) {
             layers++;
+            ran++;
             if (!structure.isSafe()) {
                 flagged++;
             }
@@ -46,8 +51,11 @@ public final class Verdicts {
             textChecked = true;
             if (rules.getActiveRuleCount() == 0) {
                 checkDidNotRun = true;
-            } else if (!rules.isSafe()) {
-                flagged++;
+            } else {
+                ran++;
+                if (!rules.isSafe()) {
+                    flagged++;
+                }
             }
         }
         ScanResponse.LlmResult ai = results.getLlmResult();
@@ -56,15 +64,20 @@ public final class Verdicts {
             textChecked = true;
             if (!ai.isAvailable()) {
                 checkDidNotRun = true;
-            } else if (!ai.isSafe()) {
-                flagged++;
+            } else {
+                ran++;
+                if (!ai.isSafe()) {
+                    flagged++;
+                }
             }
         }
 
         if (flagged > 0) {
+            String of = ran == layers
+                    ? flagged + " of " + ran + " " + plural(ran, "check", "checks")
+                    : flagged + " of the " + ran + " " + plural(ran, "check", "checks") + " that ran";
             return new Verdict(Verdict.State.INJECTION, "Injection detected",
-                    flagged + " of " + layers + " " + plural(layers, "check", "checks")
-                            + " flagged this document. Do not pass it to an AI system unmodified.");
+                    of + " flagged this document. Do not pass it to an AI system unmodified.");
         }
         // Content that was never analysed is where a padded document puts its payload
         if (results.getLimitations() != null && !results.getLimitations().isEmpty()) {

@@ -63,7 +63,36 @@ class ScanControllerTest {
 
         mockMvc.perform(multipart("/api/scan").file(file))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error", containsString("could not be read as a PDF")));
+                .andExpect(jsonPath("$.error", containsString("could not be read as a PDF")))
+                // Unreadable is the file's fault, not one of our limits
+                .andExpect(jsonPath("$.limitsReached").value(false));
+    }
+
+    /** Over a limit the command-line tool lifts, so the web app can point there. */
+    @Test
+    void scan_ADocumentOverThePageLimitSaysALimitWasReached() throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (org.apache.pdfbox.pdmodel.PDDocument doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            for (int i = 0; i < 51; i++) {
+                doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+            }
+            doc.save(out);
+        }
+        MockMultipartFile file = new MockMultipartFile("file", "long.pdf", "application/pdf", out.toByteArray());
+
+        mockMvc.perform(multipart("/api/scan").file(file))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error", containsString("maximum allowed page count")))
+                .andExpect(jsonPath("$.limitsReached").value(true));
+    }
+
+    @Test
+    void scan_AFileOverTheSizeLimitSaysALimitWasReached() {
+        var response = new GlobalExceptionHandler().handleMaxUploadSizeExceeded(
+                new org.springframework.web.multipart.MaxUploadSizeExceededException(10));
+
+        org.junit.jupiter.api.Assertions.assertEquals(413, response.getStatusCode().value());
+        org.junit.jupiter.api.Assertions.assertEquals(true, response.getBody().get("limitsReached"));
     }
 
     @Test
@@ -109,7 +138,8 @@ class ScanControllerTest {
                         .param("useHeuristics", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.heuristicResult.safe").value(true))
-                .andExpect(jsonPath("$.visualObfuscationResult.safe").value(true));
+                .andExpect(jsonPath("$.visualObfuscationResult.safe").value(true))
+                .andExpect(jsonPath("$.limitsReached").value(false));
     }
 
     @Test

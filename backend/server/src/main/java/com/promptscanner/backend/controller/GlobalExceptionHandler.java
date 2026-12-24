@@ -33,10 +33,12 @@ public class GlobalExceptionHandler {
      * user no idea their file was simply too large.
      */
     @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<Map<String, String>> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
+    public ResponseEntity<Map<String, Object>> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException ex) {
         log.warn("Upload rejected: file exceeds the configured multipart limit ({})", maxFileSize);
+        // The command-line tool has no size limit, so the client can point there
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-                .body(Map.of("error", "File is too large. The maximum upload size is " + maxFileSize + "."));
+                .body(Map.of("error", "File is too large. The maximum upload size is " + maxFileSize + ".",
+                        "limitsReached", true));
     }
 
     /**

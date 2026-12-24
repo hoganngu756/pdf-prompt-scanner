@@ -200,8 +200,18 @@ public class PdfScannerService {
          *  scan cannot vouch for the whole document. */
         List<String> limitations,
         /** The extracted text split by where it came from, for locating matches. */
-        List<TextSection> textSections
-    ) {}
+        List<TextSection> textSections,
+        /** Some of the limitations come from the scan's time or count limits,
+         *  which the command-line tool lifts, rather than from the file itself. */
+        boolean limitsReached
+    ) {
+        public PdfData(String extractedText, List<String> previewImagesBase64,
+                       List<Finding> visualObfuscationFindings, List<Finding> structureFindings,
+                       List<Integer> previewPageNumbers, List<String> limitations, List<TextSection> textSections) {
+            this(extractedText, previewImagesBase64, visualObfuscationFindings, structureFindings,
+                    previewPageNumbers, limitations, textSections, false);
+        }
+    }
 
     /**
      * @param highlightPatterns what to highlight in the rendered previews.
@@ -209,20 +219,23 @@ public class PdfScannerService {
     public PdfData processPdf(byte[] pdf, List<Pattern> highlightPatterns) throws IOException {
         try (PDDocument document = load(pdf)) {
             if (maxPages > 0 && document.getNumberOfPages() > maxPages) {
-                throw new IllegalArgumentException("PDF exceeds maximum allowed page count of " + maxPages
+                throw new ScanLimitException("PDF exceeds maximum allowed page count of " + maxPages
                         + " pages (found " + document.getNumberOfPages() + ").");
             }
 
             List<String> limitations = new ArrayList<>();
             ScanTime time = fileTimeLimit == null ? ScanTime.perCheck() : ScanTime.shared(fileTimeLimit);
 
-            HighlightingTextStripper stripper = new HighlightingTextStripper(highlightPatterns,
-                    new OperatorBudget(time.forCheck(textTimeLimit)));
+            boolean limitsReached = false;
+            OperatorBudget textBudget = new OperatorBudget(time.forCheck(textTimeLimit));
+            HighlightingTextStripper stripper = new HighlightingTextStripper(highlightPatterns, textBudget);
             stripper.setSortByPosition(true);
             String extractedText = bounded(stripper.getText(document), MAX_PAGE_TEXT_CHARS,
                     "Page text", limitations);
             List<TextSection> sections = pageSections(extractedText, stripper.getPageStarts());
             if (stripper.getIncompletePages() > 0) {
+                // Out of time, rather than a page that asks for too much work
+                limitsReached |= textBudget.isOutOfTime();
                 limitations.add(String.format(
                         "Text on %,d %s was not fully extracted because the content is too complex to process.",
                         stripper.getIncompletePages(), stripper.getIncompletePages() == 1 ? "page" : "pages"));
@@ -248,6 +261,7 @@ public class PdfScannerService {
                             + "as hidden text.", n, n == 1 ? "line" : "lines", n == 1 ? "it" : "they"));
                 }
                 if (!compared.unchecked().isEmpty()) {
+                    limitsReached = true;
                     int n = compared.unchecked().size();
                     limitations.add(String.format("%,d %s of invisible text could not be compared with what the "
                             + "page shows within the scan's time and page limits, so %s could not be ruled out as hidden text. "
@@ -273,6 +287,7 @@ public class PdfScannerService {
 
             OcrResult ocr = runOcr(document, time);
             limitations.addAll(ocr.limitations());
+            limitsReached |= ocr.limitsReached();
             sections.addAll(ocr.sections());
             String ocrText = ocr.text();
             if (!ocrText.isEmpty()) {
@@ -286,7 +301,7 @@ public class PdfScannerService {
                     : new PdfPreviewRenderer.Previews(List.of(), List.of());
 
             return new PdfData(extractedText, previews.imagesBase64(), visualFindings,
-                    structure.findings(), previews.pageNumbers(), limitations, sections);
+                    structure.findings(), previews.pageNumbers(), limitations, sections, limitsReached);
         }
     }
 
@@ -355,7 +370,8 @@ public class PdfScannerService {
     }
 
     /** OCR output plus whatever it could not cover. */
-    record OcrResult(String text, List<String> limitations, List<TextSection> sections) {}
+    /** @param limitsReached images were left unread because time or the image cap ran out */
+    record OcrResult(String text, List<String> limitations, List<TextSection> sections, boolean limitsReached) {}
 
     /**
      * OCR is best-effort, but its gaps are reported, not swallowed. Every image in
@@ -414,6 +430,7 @@ public class PdfScannerService {
         String ocrText = pass.text.toString();
 
         List<String> limitations = new ArrayList<>();
+        boolean limitsReached = incompletePages > 0 && budget.isOutOfTime();
         if (unavailable) {
             limitations.add(String.format(
                     "OCR is unavailable, so text inside %,d of %,d images was not examined.",
@@ -422,6 +439,7 @@ public class PdfScannerService {
             int skipped = totalImages - oversized - pass.tooSmall - attempted;
             if (skipped > 0) {
                 log.info("OCR limited to {} of {} images.", attempted, totalImages);
+                limitsReached = true;
                 limitations.add(String.format(
                         "OCR read %,d of %,d images before reaching its limit, so text inside the other %,d "
                                 + "was not examined.",
@@ -443,7 +461,7 @@ public class PdfScannerService {
                     "Images on %,d %s could not be fully enumerated, so text inside them may not have been examined.",
                     incompletePages, incompletePages == 1 ? "page" : "pages"));
         }
-        return new OcrResult(ocrText, limitations, pass.sections);
+        return new OcrResult(ocrText, limitations, pass.sections, limitsReached);
     }
 
     /** Running totals for one document's OCR, fed one image at a time. */

@@ -12,6 +12,7 @@ public class ScanResponse {
     private List<Integer> previewPageNumbers;
     private List<String> limitations = List.of();
     private Verdict verdict;
+    private boolean limitsReached;
 
     public ScanResponse() {}
 
@@ -26,6 +27,14 @@ public class ScanResponse {
      */
     public List<String> getLimitations() { return limitations; }
     public void setLimitations(List<String> limitations) { this.limitations = limitations; }
+
+    /**
+     * True when part of the file went unexamined because of the scan's own time,
+     * page or count limits rather than the file itself. Those are the limits the
+     * command-line tool lifts, so a client can point there.
+     */
+    public boolean isLimitsReached() { return limitsReached; }
+    public void setLimitsReached(boolean limitsReached) { this.limitsReached = limitsReached; }
 
     public List<String> getPreviewImagesBase64() { return previewImagesBase64; }
     public void setPreviewImagesBase64(List<String> previewImagesBase64) { this.previewImagesBase64 = previewImagesBase64; }

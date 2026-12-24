@@ -11,11 +11,14 @@ import { HeuristicRule, ScanResponse } from './types';
 /** An error carrying the HTTP status so callers can report it precisely. */
 export class ApiError extends Error {
   readonly status: number;
+  /** The file was refused for being over one of the web app's limits. */
+  readonly limitsReached: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, limitsReached = false) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.limitsReached = limitsReached;
   }
 }
 
@@ -30,7 +33,7 @@ async function errorFrom(response: Response, fallback: string): Promise<ApiError
     try {
       const body = await response.json();
       if (body && typeof body.error === 'string' && body.error) {
-        return new ApiError(body.error, response.status);
+        return new ApiError(body.error, response.status, body.limitsReached === true);
       }
     } catch {
       // fall through to the generic message

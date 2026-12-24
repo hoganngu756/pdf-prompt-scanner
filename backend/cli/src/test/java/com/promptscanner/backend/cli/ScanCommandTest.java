@@ -357,4 +357,18 @@ class ScanCommandTest {
         assertEquals(ScanCommand.EXIT_CLEAN, main("--time-limit", "5", clean.toString()).exit());
         assertEquals(ScanCommand.EXIT_CLEAN, main("--time-limit", "0", clean.toString()).exit());
     }
+
+    @Test
+    void aScanCutShortByTheTimeLimitSaysHowToGiveItMore() {
+        com.promptscanner.backend.dto.ScanResponse response = new com.promptscanner.backend.dto.ScanResponse();
+        response.setVerdict(new com.promptscanner.backend.dto.Verdict(
+                com.promptscanner.backend.dto.Verdict.State.INCONCLUSIVE, "Inconclusive", "Not fully examined."));
+        response.setLimitations(List.of("OCR read 3 of 9 images before reaching its limit."));
+        response.setLimitsReached(true);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        new TextReport(new PrintStream(out, true, StandardCharsets.UTF_8), false).scanned("a.pdf", response);
+
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("longer --time-limit"), out.toString());
+    }
 }

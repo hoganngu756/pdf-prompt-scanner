@@ -1,6 +1,7 @@
 package com.promptscanner.backend.controller;
 
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.service.ScanLimitException;
 import com.promptscanner.backend.service.ScanOrchestrationService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -82,6 +83,10 @@ public class ScanController {
             return ResponseEntity.ok(
                     scanOrchestrationService.orchestrateScan(file.getOriginalFilename(), file.getBytes(),
                             useLLM, useHeuristics, releaseSlot));
+        } catch (ScanLimitException e) {
+            response.setError(e.getMessage());
+            response.setLimitsReached(true);
+            return ResponseEntity.badRequest().body(response);
         } catch (IllegalArgumentException e) {
             response.setError(e.getMessage());
             return ResponseEntity.badRequest().body(response);

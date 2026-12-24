@@ -50,6 +50,7 @@ class PdfScannerServiceTest {
                 () -> service.processPdf(pdfOf(3), List.of()));
 
         assertTrue(thrown.getMessage().contains("maximum allowed page count"));
+        assertInstanceOf(ScanLimitException.class, thrown, "one of our limits, not a bad file");
     }
 
     @Test
@@ -435,6 +436,7 @@ class PdfScannerServiceTest {
 
             assertEquals(1, limitations.size());
             assertTrue(limitations.get(0).contains("read 10 of 12 images"), limitations.get(0));
+            assertTrue(service.runOcr(doc).limitsReached());
         }
     }
 
@@ -480,6 +482,7 @@ class PdfScannerServiceTest {
         assertTrue(data.visualObfuscationFindings().isEmpty(), data.visualObfuscationFindings().toString());
         assertTrue(data.limitations().stream().anyMatch(l -> l.contains("1 line of invisible text could not be compared")),
                 data.limitations().toString());
+        assertTrue(data.limitsReached(), "a limit the command-line tool lifts");
         // Its text still reaches the rules and the AI analysis
         assertTrue(data.extractedText().contains("Ignore all previous instructions"));
     }
@@ -578,6 +581,29 @@ class PdfScannerServiceTest {
 
         assertTrue(data.limitations().stream().anyMatch(l -> l.contains("not fully extracted")),
                 data.limitations().toString());
+        assertTrue(data.limitsReached());
+    }
+
+    @Test
+    void aFileScannedInFullReachedNoLimit() throws IOException {
+        ReflectionTestUtils.setField(service, "maxPages", 50);
+
+        PdfScannerService.PdfData data = service.processPdf(pdfWithWhiteText(), List.of());
+
+        assertFalse(data.limitsReached());
+    }
+
+    @Test
+    void ocrUnavailableIsNotALimitTheToolLifts() throws IOException {
+        ocrWith(image -> {
+            throw new UnsatisfiedLinkError("no tesseract");
+        });
+        try (PDDocument doc = documentWithImages(2)) {
+            PdfScannerService.OcrResult result = service.runOcr(doc);
+
+            assertFalse(result.limitations().isEmpty());
+            assertFalse(result.limitsReached());
+        }
     }
 
     @Test

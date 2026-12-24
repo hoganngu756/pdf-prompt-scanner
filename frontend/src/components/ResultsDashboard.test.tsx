@@ -152,4 +152,56 @@ describe('ResultsDashboard', () => {
     render(<ResultsDashboard results={null} loading={false} />);
     expect(screen.getByText('No document scanned yet')).toBeDefined();
   });
+
+  describe('pointing to the command-line tool', () => {
+    const inconclusive = (limitsReached: boolean): ScanResponse => ({
+      verdict: { state: 'inconclusive', headline: 'Inconclusive', summary: 'Not fully examined.' },
+      visualObfuscationResult: { safe: true, findings: [] },
+      documentStructureResult: { safe: true, findings: [] },
+      heuristicResult: { safe: true, flags: [], activeRuleCount: 10 },
+      limitations: ['OCR read 10 of 40 images before reaching its limit.'],
+      limitsReached,
+    });
+    const link = () => screen.queryByRole('link', { name: 'How to run it' });
+
+    it('suggests it when the web app\'s limits left part of the file unexamined', () => {
+      render(<ResultsDashboard results={inconclusive(true)} loading={false} />);
+
+      expect(screen.getByText(/web app's time and page limits/)).toBeDefined();
+      expect(link()?.getAttribute('href')).toContain('#command-line');
+      expect(link()?.getAttribute('rel')).toContain('noopener');
+    });
+
+    it('stays quiet when the gap was the file\'s own, not a limit', () => {
+      render(<ResultsDashboard results={inconclusive(false)} loading={false} />);
+
+      expect(link()).toBeNull();
+    });
+
+    it('stays quiet once an injection is found, whatever went unexamined', () => {
+      const injection: ScanResponse = {
+        ...withFindings(1),
+        verdict: { state: 'injection', headline: 'Injection detected', summary: '1 of 3 checks flagged this.' },
+        limitsReached: true,
+      };
+      render(<ResultsDashboard results={injection} loading={false} />);
+
+      expect(link()).toBeNull();
+    });
+
+    it('suggests it when a file is refused for being over a limit', () => {
+      render(<ResultsDashboard
+        results={{ error: 'PDF exceeds maximum allowed page count of 50 pages (found 72).', limitsReached: true }}
+        loading={false} />);
+
+      expect(screen.getByText(/over the web app's size or page limit/)).toBeDefined();
+      expect(link()).not.toBeNull();
+    });
+
+    it('stays quiet when a file fails for any other reason', () => {
+      render(<ResultsDashboard results={{ error: 'This file could not be read as a PDF.' }} loading={false} />);
+
+      expect(link()).toBeNull();
+    });
+  });
 });

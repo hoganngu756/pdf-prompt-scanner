@@ -115,7 +115,21 @@ class VerdictsTest {
         Verdict verdict = Verdicts.decide(response);
 
         assertEquals(Verdict.State.INJECTION, verdict.state());
-        assertTrue(verdict.summary().contains("1 of 4 checks"), verdict.summary());
+        // The rules loaded none, so they examined nothing and are not counted as passing
+        assertTrue(verdict.summary().contains("1 of the 3 checks that ran"), verdict.summary());
+    }
+
+    @Test
+    void anAiLayerThatDidNotRunIsNotCountedAsACheck() {
+        // Regression: the report said "2 of 4 checks" beside "AI analysis: Did not run"
+        ScanResponse response = clean();
+        response.setVisualObfuscationResult(hiddenText());
+        response.setHeuristicResult(new ScanResponse.HeuristicResult(false, List.of(Finding.of("y")), 10));
+        response.setLlmResult(ScanResponse.LlmResult.unavailable("no key"));
+
+        Verdict verdict = Verdicts.decide(response);
+
+        assertTrue(verdict.summary().startsWith("2 of the 3 checks that ran flagged"), verdict.summary());
     }
 
     @Test

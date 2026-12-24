@@ -22,6 +22,20 @@ describe('api client', () => {
     );
   });
 
+  it('says when the file was refused for being over a limit', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      jsonResponse({ error: 'PDF exceeds maximum allowed page count of 50 pages.', limitsReached: true }, 400),
+    ));
+    const err = await api.listRules().catch((e: unknown) => e);
+    expect((err as ApiError).limitsReached).toBe(true);
+  });
+
+  it('treats anything but a literal true as no limit reached', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ error: 'bad', limitsReached: 'yes' }, 400)));
+    const err = await api.listRules().catch((e: unknown) => e);
+    expect((err as ApiError).limitsReached).toBe(false);
+  });
+
   it('preserves the HTTP status on the error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ error: 'boom' }, 500)));
     const err = await api.listRules().catch((e: unknown) => e);

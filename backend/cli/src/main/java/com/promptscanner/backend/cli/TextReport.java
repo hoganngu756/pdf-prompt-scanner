@@ -83,6 +83,11 @@ final class TextReport implements Report {
             for (String limitation : limitations) {
                 out.println("    - " + Terminal.safe(limitation));
             }
+            if (response.isLimitsReached()) {
+                // The tool lifts every other such limit, so this is its time limit
+                out.println("    Time ran out before the whole file was examined. Run it again with a longer "
+                        + "--time-limit, or --time-limit 0 for none.");
+            }
         }
     }
 
