@@ -1,6 +1,5 @@
 # ===== Secrets & local configuration =====
 # Never commit these. application-secrets.properties holds the Gemini API key; .env holds the frontend's backend URL and any local overrides.
-backend/src/main/resources/application-secrets.properties
 backend/application-secrets.properties
 backend/*/src/main/resources/application-secrets.properties
 .env
@@ -11,7 +10,7 @@ backend/*/src/main/resources/application-secrets.properties
 .claude/
 
 # ===== Java / Maven =====
-backend/target/
+# Each module's target/ is ignored by backend/.gitignore.
 *.class
 # The wrapper runs in script-only mode (see .mvn/wrapper/maven-wrapper.properties),
 # so no jar is vendored; this stays in case the wrapper mode ever changes.
