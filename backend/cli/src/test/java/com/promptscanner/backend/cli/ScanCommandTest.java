@@ -94,6 +94,51 @@ class ScanCommandTest {
         return new Run(exit, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
+    /** As {@link #main}, with a setting the tool would otherwise read from the environment. */
+    private static Run mainWith(String setting, String... args) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exit = CliApplication.run(args, new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), setting);
+        return new Run(exit, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void refusesAiWithoutAKeyBeforeScanningAnything() {
+        Run run = mainWith("--gemini.api.key=", "--ai", clean.toString());
+
+        assertEquals(ScanCommand.EXIT_USAGE, run.exit());
+        assertTrue(run.err().contains("--ai needs a Gemini API key") && run.err().contains("GEMINI_API_KEY"),
+                run.err());
+        assertEquals("", run.out(), "no file is scanned");
+    }
+
+    @Test
+    void acceptsAiOnceAKeyIsSet() {
+        // A missing file, so nothing is sent to Gemini
+        Run run = mainWith("--gemini.api.key=test-key", "--ai", "missing.pdf");
+
+        assertEquals(ScanCommand.EXIT_ERROR, run.exit());
+        assertFalse(run.err().contains("GEMINI_API_KEY"), run.err());
+    }
+
+    @Test
+    void needsNoKeyWithoutAi() {
+        assertEquals(ScanCommand.EXIT_CLEAN, mainWith("--gemini.api.key=", clean.toString()).exit());
+    }
+
+    @Test
+    void printsItsVersion() {
+        for (String[] args : new String[][] {{"--version"}, {"--version", "a.pdf"}}) {
+            Run run = main(args);
+
+            assertEquals(ScanCommand.EXIT_CLEAN, run.exit());
+            assertTrue(run.out().matches("promptscanner \\S[^\\r\\n]*\\R"), run.out());
+            assertEquals("", run.err());
+        }
+        assertTrue(ScanCommand.USAGE.contains("--version"));
+    }
+
     @Test
     void parsesOptions() {
         ScanCommand.Options options = ScanCommand.Options.parse(

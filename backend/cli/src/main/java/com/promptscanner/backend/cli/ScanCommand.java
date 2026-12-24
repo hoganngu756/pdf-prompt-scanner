@@ -41,6 +41,7 @@ final class ScanCommand {
                             inconclusive, with what was not examined.
               -v, --verbose Log what the scanner is doing.
               -h, --help    Show this help.
+              --version     Show the version.
               --            Treat everything after this as a file name.
 
             Exit status, for the worst result across all files:
@@ -55,7 +56,7 @@ final class ScanCommand {
      * @param timeLimit null for the default in application.properties
      */
     record Options(List<Path> files, boolean ai, boolean rules, boolean json, Duration timeLimit,
-                   boolean verbose, boolean help) {
+                   boolean verbose, boolean help, boolean version) {
 
         /** A week: far beyond any real document, and safely inside Duration's range. */
         static final long MAX_TIME_LIMIT_SECONDS = 7 * 24 * 60 * 60;
@@ -68,6 +69,7 @@ final class ScanCommand {
             Duration timeLimit = null;
             boolean verbose = false;
             boolean help = false;
+            boolean version = false;
             boolean optionsEnded = false;
             for (int i = 0; i < args.size(); i++) {
                 String arg = args.get(i);
@@ -92,13 +94,14 @@ final class ScanCommand {
                     }
                     case "-v", "--verbose" -> verbose = true;
                     case "-h", "--help" -> help = true;
+                    case "--version" -> version = true;
                     default -> throw new IllegalArgumentException("Unknown option: " + Terminal.safe(arg));
                 }
             }
-            if (!help && files.isEmpty()) {
+            if (!help && !version && files.isEmpty()) {
                 throw new IllegalArgumentException("No files given.");
             }
-            return new Options(List.copyOf(files), ai, rules, json, timeLimit, verbose, help);
+            return new Options(List.copyOf(files), ai, rules, json, timeLimit, verbose, help, version);
         }
 
         private static Duration seconds(String value) {

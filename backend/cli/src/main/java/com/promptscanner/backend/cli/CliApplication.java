@@ -23,7 +23,11 @@ public class CliApplication {
         System.exit(run(args, System.out, System.err));
     }
 
-    static int run(String[] args, PrintStream out, PrintStream err) {
+    /**
+     * @param fixedSettings settings for the engine that the user's arguments can't
+     *                      reach, for tests to stand in for the environment
+     */
+    static int run(String[] args, PrintStream out, PrintStream err, String... fixedSettings) {
         ScanCommand.Options options;
         try {
             options = ScanCommand.Options.parse(List.of(args));
@@ -36,14 +40,32 @@ public class CliApplication {
             out.print(ScanCommand.USAGE);
             return ScanCommand.EXIT_CLEAN;
         }
+        if (options.version()) {
+            out.println("promptscanner " + version());
+            return ScanCommand.EXIT_CLEAN;
+        }
         boolean colour = out == System.out && System.console() != null && System.getenv("NO_COLOR") == null;
         Report report = options.json() ? new JsonReport(out) : new TextReport(out, colour);
-        String[] settings = options.timeLimit() == null ? new String[0]
-                : new String[] {"--app.scan.time-limit=" + options.timeLimit().toSeconds() + "s"};
-        try (ConfigurableApplicationContext context = start(options.verbose(), settings)) {
+        List<String> settings = new java.util.ArrayList<>(List.of(fixedSettings));
+        if (options.timeLimit() != null) {
+            settings.add("--app.scan.time-limit=" + options.timeLimit().toSeconds() + "s");
+        }
+        try (ConfigurableApplicationContext context = start(options.verbose(), settings.toArray(String[]::new))) {
+            // Checked before any file, rather than reporting every file as inconclusive
+            if (options.ai() && !org.springframework.util.StringUtils.hasText(
+                    context.getEnvironment().getProperty("gemini.api.key"))) {
+                err.println("promptscanner: --ai needs a Gemini API key. Set GEMINI_API_KEY, or leave out --ai.");
+                return ScanCommand.EXIT_USAGE;
+            }
             return new ScanCommand(context.getBean(ScanOrchestrationService.class), report, err)
                     .run(options);
         }
+    }
+
+    /** The version the jar was built as, from its manifest. */
+    static String version() {
+        String version = CliApplication.class.getPackage().getImplementationVersion();
+        return version != null ? version : "development build";
     }
 
     /**
