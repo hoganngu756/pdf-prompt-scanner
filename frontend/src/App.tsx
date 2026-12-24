@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import Header from './components/Header'
+import Header, { tabFromUrl } from './components/Header'
 import UploadSection from './components/UploadSection'
 import ResultsDashboard from './components/ResultsDashboard'
 import HistoryTable from './components/HistoryTable'
@@ -27,7 +27,14 @@ function App() {
   const workRef = useRef<HTMLDivElement>(null)
   const dropZoneRef = useRef<HTMLDivElement>(null)
   const [loading, setLoading] = useState(false)
-  const [activeTab, setActiveTab] = useState('scan')
+  const [activeTab, setActiveTab] = useState(tabFromUrl)
+
+  // Follows the URL: a tab link, the back and forward buttons, or an edited address
+  useEffect(() => {
+    const follow = () => setActiveTab(tabFromUrl())
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [])
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory())
 
   // Mirrors spring.servlet.multipart.max-file-size on the backend. Checking here
@@ -195,7 +202,7 @@ function App() {
           }
         }}
       />
-      <Header activeTab={activeTab} setActiveTab={setActiveTab} />
+      <Header activeTab={activeTab} />
 
       <main>
       {activeTab === 'scan' && (

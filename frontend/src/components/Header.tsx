@@ -1,17 +1,28 @@
 import { ShieldCheck } from 'lucide-react';
 
 interface HeaderProps {
-  activeTab: string;
-  setActiveTab: (tab: string) => void;
+  activeTab: TabId;
 }
 
 const TABS = [
   { id: 'scan', label: 'Scanner' },
   { id: 'history', label: 'History' },
   { id: 'rules', label: 'Rules' },
-];
+] as const;
 
-export default function Header({ activeTab, setActiveTab }: HeaderProps) {
+export type TabId = (typeof TABS)[number]['id'];
+
+/**
+ * The tab named in the URL's #fragment, or the scanner. The fragment rather
+ * than a path, so the host needs no routing rules and a refresh, the back
+ * button and a shared link all land on the same tab.
+ */
+export function tabFromUrl(): TabId {
+  const named = window.location.hash.slice(1);
+  return TABS.find((tab) => tab.id === named)?.id ?? 'scan';
+}
+
+export default function Header({ activeTab }: HeaderProps) {
   return (
     <header>
       <div className="header-left">
@@ -22,14 +33,16 @@ export default function Header({ activeTab, setActiveTab }: HeaderProps) {
           removing them lets the active-tab rule carry the state on its own. */}
       <nav className="header-tabs">
         {TABS.map((tab) => (
-          <button
+          // Links, not buttons: each tab is a place with its own address, so it
+          // can be opened in a new tab or copied, and the browser keeps the history
+          <a
             key={tab.id}
+            href={`#${tab.id}`}
             className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`}
             aria-current={activeTab === tab.id ? 'page' : undefined}
-            onClick={() => setActiveTab(tab.id)}
           >
             {tab.label}
-          </button>
+          </a>
         ))}
       </nav>
     </header>

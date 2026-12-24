@@ -179,6 +179,8 @@ header h1.main-logo {
    to the header rule instead of floating on top of it. */
 .tab-btn {
   position: relative;
+  display: inline-block;
+  text-decoration: none;
   background: none;
   border: none;
   font-family: inherit;

@@ -114,3 +114,37 @@ describe('back to start', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /choose a pdf to scan/i }));
   });
 });
+
+describe('tabs in the URL', () => {
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  it('opens the tab named in the URL, so a refresh stays on it', () => {
+    window.history.replaceState(null, '', '/#history');
+    render(<App />);
+    expect(screen.getByRole('link', { name: 'History' }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('puts the chosen tab in the URL and follows the back button', async () => {
+    render(<App />);
+    expect(screen.getByRole('link', { name: 'Scanner' }).getAttribute('aria-current')).toBe('page');
+
+    expect(screen.getByRole('link', { name: 'History' }).getAttribute('href')).toBe('#history');
+    await act(async () => {
+      window.location.hash = '#history';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(screen.getByRole('link', { name: 'History' }).getAttribute('aria-current')).toBe('page');
+
+    await act(async () => {
+      window.history.replaceState(null, '', '/');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(screen.getByRole('link', { name: 'Scanner' }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('treats an unknown tab as the scanner', () => {
+    window.history.replaceState(null, '', '/#nonsense');
+    render(<App />);
+    expect(screen.getByRole('link', { name: 'Scanner' }).getAttribute('aria-current')).toBe('page');
+  });
+});
