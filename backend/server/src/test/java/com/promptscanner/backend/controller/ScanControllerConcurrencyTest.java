@@ -33,7 +33,7 @@ class ScanControllerConcurrencyTest {
             assertTrue(finish.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
         });
-        ScanController controller = new ScanController(service, 1, Duration.ZERO);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -57,7 +57,7 @@ class ScanControllerConcurrencyTest {
             assertTrue(answer.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
         }).thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 1, Duration.ZERO);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
 
         CompletableFuture<HttpStatus> slow = CompletableFuture.supplyAsync(() -> scan(controller));
         assertTrue(waitingOnAi.await(5, TimeUnit.SECONDS));
@@ -87,7 +87,7 @@ class ScanControllerConcurrencyTest {
         when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any()))
                 .thenThrow(new IllegalArgumentException("bad file"))
                 .thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 1, Duration.ZERO);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
 
         assertEquals(HttpStatus.BAD_REQUEST, scan(controller));
         assertEquals(HttpStatus.OK, scan(controller));
@@ -111,7 +111,7 @@ class ScanControllerConcurrencyTest {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = holdScans(started);
         // Room for two at once, so only the per-address rule can refuse it
-        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5));
+        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5), 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -130,7 +130,7 @@ class ScanControllerConcurrencyTest {
     void letsAnotherAddressScanMeanwhile() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = holdScans(started);
-        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5));
+        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5), 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -146,7 +146,7 @@ class ScanControllerConcurrencyTest {
         // One address can't take every waiting place in line either
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = holdScans(started);
-        ScanController controller = new ScanController(service, 1, Duration.ofSeconds(5));
+        ScanController controller = new ScanController(service, 1, Duration.ofSeconds(5), 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -168,7 +168,7 @@ class ScanControllerConcurrencyTest {
             assertTrue(answer.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
         }).thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 2, Duration.ZERO);
+        ScanController controller = new ScanController(service, 2, Duration.ZERO, 0);
 
         CompletableFuture<HttpStatus> slow = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(waitingOnAi.await(5, TimeUnit.SECONDS));
@@ -183,7 +183,7 @@ class ScanControllerConcurrencyTest {
         when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any()))
                 .thenThrow(new IllegalArgumentException("bad file"))
                 .thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 1, Duration.ZERO);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
 
         assertEquals(HttpStatus.BAD_REQUEST, scan(controller, "10.0.0.1"));
         assertEquals(HttpStatus.OK, scan(controller, "10.0.0.1"));
@@ -200,6 +200,29 @@ class ScanControllerConcurrencyTest {
     }
 
     /** A request as the rate limiter leaves it, with the client's address resolved. */
+    @Test
+    void stopsAskingForAiOnceAClientHasUsedItsDailyAllowance() throws Exception {
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> new ScanResponse());
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 2);
+
+        controller.scanPdf(file, true, true, from("10.0.0.3"));
+        controller.scanPdf(file, true, true, from("10.0.0.3"));
+        ScanResponse third = controller.scanPdf(file, true, true, from("10.0.0.3")).getBody();
+
+        verify(service, times(2)).orchestrateScan(any(), eq(true), anyBoolean(), any());
+        verify(service, times(1)).orchestrateScan(any(), eq(false), anyBoolean(), any());
+        // The scan still runs; only the AI part is skipped, and the report says why
+        assertNotNull(third);
+        assertFalse(third.getLlmResult().isAvailable());
+        assertEquals(ScanController.AI_ALLOWANCE_USED, third.getLlmResult().getAnalysis());
+        assertEquals(com.promptscanner.backend.dto.Verdict.State.INCONCLUSIVE, third.getVerdict().state());
+
+        // Someone else still gets AI analysis, and scans without AI don't spend any
+        controller.scanPdf(file, true, true, from("10.0.0.4"));
+        controller.scanPdf(file, false, true, from("10.0.0.4"));
+        verify(service, times(3)).orchestrateScan(any(), eq(true), anyBoolean(), any());
+    }
+
     private static MockHttpServletRequest from(String address) {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/scan");
         request.setAttribute(IpRateLimitingInterceptor.CLIENT_ADDRESS, address);

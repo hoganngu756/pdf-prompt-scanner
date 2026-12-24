@@ -130,12 +130,14 @@ CI runs both test suites, a type check, a production build, a check of the built
 |---|---|---|
 | `GEMINI_API_KEY` | none | Turns on AI analysis |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model for AI analysis |
+| `AI_DAILY_LIMIT` | `500` | AI analyses per day for the whole server; keep it below the key's daily quota |
+| `AI_PER_CLIENT_DAILY_LIMIT` | `20` | AI analyses per day for each IP |
 | `APP_SCAN_MAXCONCURRENT` | `2` | Scans processed at once |
 | `APP_SCAN_MAXWAIT` | `30s` | How long a queued scan waits before a "busy" reply |
 | `TRUSTED_PROXY_COUNT` | `1` | Proxies in front of the server; `0` locally |
 | `ALLOWED_ORIGINS` | localhost and the Vercel URL | Sites allowed to call the API |
 | `VITE_API_BASE_URL` | `http://localhost:8080/api` | Frontend's pointer to the backend |
 
-The web server also limits each IP to 10 scans per minute, and rejects password-protected PDFs.
+The web server also limits each IP to 10 scans per minute, and rejects password-protected PDFs. Once an AI limit is reached, scans still run without AI analysis and come back Inconclusive; the limits renew at midnight Pacific time, with Google's quota. `0` turns a limit off.
 
 Built with React, TypeScript and Vite on Vercel, and Java 21, Spring Boot 4, PDFBox and Tesseract on Render (Docker).

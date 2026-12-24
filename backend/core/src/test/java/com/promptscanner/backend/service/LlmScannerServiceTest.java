@@ -68,6 +68,20 @@ class LlmScannerServiceTest {
     }
 
     @Test
+    void stopsCallingGeminiOnceTheDailyLimitIsReached() {
+        service.setDailyAllowance(new com.promptscanner.backend.util.DailyAllowance(
+                1, 1, java.time.Clock.systemUTC()));
+        expectCallAnswering("SAFE", "fine");
+
+        assertTrue(service.scan("first document").isAvailable());
+        ScanResponse.LlmResult second = service.scan("second document");
+
+        server.verify(); // exactly one upstream call
+        assertFalse(second.isAvailable());
+        assertTrue(second.getAnalysis().contains("daily limit"));
+    }
+
+    @Test
     void withoutAnApiKey_ReportsUnavailableRatherThanSafe() {
         ReflectionTestUtils.setField(service, "geminiApiKey", "");
 

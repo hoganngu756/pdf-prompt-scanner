@@ -4,6 +4,8 @@ import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
 import com.promptscanner.backend.service.ScanLimitException;
 import com.promptscanner.backend.service.ScanOrchestrationService;
+import com.promptscanner.backend.service.Verdicts;
+import com.promptscanner.backend.util.DailyAllowance;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -41,15 +43,31 @@ public class ScanController {
      */
     private final Set<String> clientsScanning = ConcurrentHashMap.newKeySet();
 
+    /**
+     * AI analyses each address may ask for in a day. The server-wide daily limit
+     * keeps the Gemini quota from running out; this keeps one visitor from
+     * spending all of it, so the others still get AI analysis that day.
+     */
+    private final DailyAllowance aiPerClient;
+
+    /** Ceiling on addresses tracked in a day, so the map can't grow without bound. */
+    private static final int MAX_AI_CLIENTS = 100_000;
+
+    static final String AI_ALLOWANCE_USED =
+            "You have used today's AI analyses, so this layer did not run. The other checks still ran. "
+                    + "AI analysis is available again after midnight Pacific time.";
+
     public ScanController(ScanOrchestrationService scanOrchestrationService,
                           @Value("${app.scan.max-concurrent:2}") int maxConcurrent,
-                          @Value("${app.scan.max-wait:30s}") Duration maxWait) {
+                          @Value("${app.scan.max-wait:30s}") Duration maxWait,
+                          @Value("${app.ai.per-client-daily-limit:0}") int aiPerClientDailyLimit) {
         if (maxConcurrent < 1) {
             throw new IllegalArgumentException("app.scan.max-concurrent must be at least 1");
         }
         this.scanOrchestrationService = scanOrchestrationService;
         this.scanSlots = new Semaphore(maxConcurrent, true);
         this.maxWait = maxWait;
+        this.aiPerClient = new DailyAllowance(aiPerClientDailyLimit, MAX_AI_CLIENTS, java.time.Clock.systemUTC());
     }
 
     @PostMapping("/scan")
@@ -111,10 +129,16 @@ public class ScanController {
                 scanSlots.release();
             }
         };
+        // Spent only once the scan is sure to run, so a refused request costs nothing
+        boolean aiRefused = useLLM && !aiPerClient.tryTake(client);
         try {
-            return ResponseEntity.ok(
-                    scanOrchestrationService.orchestrateScan(file.getBytes(),
-                            useLLM, useHeuristics, releaseSlot));
+            ScanResponse result = scanOrchestrationService.orchestrateScan(file.getBytes(),
+                    useLLM && !aiRefused, useHeuristics, releaseSlot);
+            if (aiRefused) {
+                result.setLlmResult(ScanResponse.LlmResult.unavailable(AI_ALLOWANCE_USED));
+                result.setVerdict(Verdicts.decide(result));
+            }
+            return ResponseEntity.ok(result);
         } catch (ScanLimitException e) {
             response.setError(e.getMessage());
             response.setLimitsReached(true);

@@ -3,6 +3,7 @@ package com.promptscanner.backend.service;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.util.DailyAllowance;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -48,6 +49,23 @@ public class LlmScannerService {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
+    /**
+     * Gemini calls the whole server may make in a day. The key's quota is shared
+     * by everyone, so without a ceiling below it, one visitor could use it up and
+     * leave AI analysis unavailable to all others for the rest of the day, or run
+     * up a bill on a paid key. No limit unless set: the CLI runs on its user's own key.
+     */
+    private DailyAllowance dailyAllowance = DailyAllowance.unlimited();
+
+    @Value("${app.ai.daily-limit:0}")
+    void setDailyLimit(int limit) {
+        dailyAllowance = new DailyAllowance(limit, 1, java.time.Clock.systemUTC());
+    }
+
+    void setDailyAllowance(DailyAllowance allowance) {
+        dailyAllowance = allowance;
+    }
+
     public LlmScannerService(RestTemplate restTemplate, ObjectMapper objectMapper) {
         this.restTemplate = restTemplate;
         this.objectMapper = objectMapper;
@@ -61,6 +79,13 @@ public class LlmScannerService {
         if (geminiApiKey == null || geminiApiKey.isEmpty() || geminiApiKey.equals("YOUR_API_KEY_HERE")) {
             return ScanResponse.LlmResult.unavailable(
                     "AI analysis is not configured: no Gemini API key is set on the server.");
+        }
+
+        if (!dailyAllowance.tryTake("")) {
+            log.warn("Daily AI analysis limit reached; skipping the AI layer.");
+            return ScanResponse.LlmResult.unavailable(
+                    "AI analysis has reached its daily limit on this server, so this layer did not run. "
+                            + "The other checks still ran. AI analysis is available again after midnight Pacific time.");
         }
 
         try {
