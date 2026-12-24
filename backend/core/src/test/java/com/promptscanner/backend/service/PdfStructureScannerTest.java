@@ -1055,9 +1055,37 @@ class PdfStructureScannerTest {
 
             PdfStructureScanner.StructureData data = scanner.scan(doc);
 
-            assertTrue(data.findings().stream().anyMatch(f -> f.description().contains("/FileAttachment")));
             assertTrue(data.findings().stream().anyMatch(f -> "readme.txt".equals(f.location())));
             assertTrue(data.hiddenText().contains(PAYLOAD));
+        }
+    }
+
+    @Test
+    void scan_DoesNotFlagAnOrdinaryAttachment() throws IOException {
+        // Regression: having an attachment at all was a finding, so an invoice
+        // with a CSV attached was reported as an injection. What the file says
+        // is what counts, and it is read and checked like any other text.
+        byte[] csv = "item,qty,price\nPaper,10,4.99\nToner,1,59.00\n".getBytes(StandardCharsets.UTF_8);
+        try (PDDocument doc = documentWithAttachments(Map.of("invoice.csv", csv))) {
+            PdfStructureScanner.StructureData data = scanner.scan(doc);
+
+            assertEquals(List.of(), data.findings());
+            assertEquals(List.of(), data.limitations());
+            assertTrue(data.hiddenText().contains("Toner"), "attachment text must still reach the analysis layers");
+        }
+    }
+
+    @Test
+    void scan_DoesNotFlagAnOrdinaryFileAttachmentAnnotation() throws IOException {
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            PDAnnotationFileAttachment annotation = new PDAnnotationFileAttachment();
+            annotation.setFile(attachment(doc, "notes.txt",
+                    "Figures are in thousands of dollars.".getBytes(StandardCharsets.UTF_8)));
+            page.setAnnotations(List.of(annotation));
+
+            assertEquals(List.of(), scanner.scan(doc).findings());
         }
     }
 

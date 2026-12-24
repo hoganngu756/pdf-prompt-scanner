@@ -398,11 +398,12 @@ public class PdfStructureScanner {
             COSBase names = root.getDictionaryObject(COSName.NAMES);
             if (names instanceof COSDictionary namesDict) {
                 scripts.addNameTree(namesDict.getDictionaryObject(COSName.JAVA_SCRIPT));
-                if (namesDict.getDictionaryObject(COSName.EMBEDDED_FILES) != null) {
-                    findings.add(Finding.of("Document contains embedded file attachments (/EmbeddedFiles)."));
-                }
             }
 
+            // Note: attachments are deliberately NOT reported here, for the same
+            // reason as forms below. Attaching a file is ordinary; collectAttachments
+            // reads what the file says and flags that, or records a limitation when
+            // it cannot be read.
             // Note: an AcroForm is deliberately NOT reported. Fillable forms are
             // entirely ordinary; it is the field *values* that are extractable
             // text, and those are recovered in collectFormFieldValues instead.
@@ -485,7 +486,7 @@ public class PdfStructureScanner {
                     }
                     describeAction(annotation, page, recovered, findings, links, scripts, budget);
                     if (annotation instanceof PDAnnotationFileAttachment fileAttachment) {
-                        findings.add(Finding.of("Annotation embeds a file attachment (/FileAttachment)."));
+                        // Read in collectAttachments, like a file in /EmbeddedFiles
                         if (fileAttachment.getFile() instanceof PDComplexFileSpecification spec) {
                             attachments.add(spec);
                         }
