@@ -317,6 +317,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         Predicate<TextPosition> white = painted.and(this::isWhite);
         Predicate<TextPosition> sameAsBackground = painted.and(this::matchesColouredBackground);
         Predicate<TextPosition> tiny = HighlightingTextStripper::isTiny;
+        Predicate<TextPosition> offPage = outsideVisiblePage(textPositions)::contains;
 
         List<String> reasons = new ArrayList<>();
         // Glyphs to quote and highlight, unless the whole line is hidden
@@ -328,7 +329,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 new Mechanism(INVISIBLE_MODE, invisible),
                 new Mechanism("fully transparent fill", transparent),
                 new Mechanism("white/near-white text", white),
-                new Mechanism("text the same colour as its background", sameAsBackground));
+                new Mechanism("text the same colour as its background", sameAsBackground),
+                new Mechanism(OUTSIDE_PAGE, offPage));
         boolean saysSomething = text.codePoints().filter(Character::isLetterOrDigit).count()
                 >= MIN_HIDDEN_LINE_ALNUM;
         for (Mechanism mechanism : mechanisms) {
@@ -1021,6 +1023,80 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private static double linear(float channel) {
         double c = Math.max(0, Math.min(1, channel));
         return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    static final String OUTSIDE_PAGE = "text placed outside the visible page";
+
+    /**
+     * How far past the crop box the margin zone reaches. Printers' slug lines
+     * (job names, proof stamps) and running headers placed a little off the
+     * page live here: the IRS's own publications carry proof notes 60-120pt
+     * above the page. Nothing a document legitimately shows lies further out.
+     */
+    static final float MARGIN_ZONE_PT = 144;
+
+    /**
+     * Glyphs drawn wholly outside the crop box, the part of the page a viewer
+     * shows: off the paper altogether, or on it but cropped from view. An AI
+     * reading the extracted text sees them; a person never does.
+     *
+     * Judged on the unrotated page, where PDFBox puts the glyph's origin relative
+     * to the crop box, so page rotation does not matter. The origin must be a
+     * full glyph size past an edge, which holds whichever way the text runs.
+     *
+     * Beyond the margin zone every glyph counts. Within it, text counts only
+     * when it reads as an instruction, as metadata is judged, since publishing
+     * tools put ordinary notes there. Either way the text still reaches the
+     * rules and the AI analysis.
+     *
+     * Not counted: a line that carries straight on across the right edge from
+     * text the reader can see. Its cut-off end is a layout slip, visible as a
+     * sentence that stops at the edge, not text placed out of sight.
+     */
+    private Set<TextPosition> outsideVisiblePage(List<TextPosition> line) {
+        Set<TextPosition> outside = Collections.newSetFromMap(new IdentityHashMap<>());
+        PDRectangle crop;
+        try {
+            crop = getCurrentPage().getCropBox();
+        } catch (Exception e) {
+            return outside;
+        }
+        // A set by identity, so checking a glyph is constant time on a long line
+        Set<TextPosition> inMarginZone = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<TextPosition> marginZoneInOrder = new ArrayList<>();
+        TextPosition previous = null;
+        boolean runningOn = false;
+        for (TextPosition tp : line) {
+            org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
+            float x = m.getTranslateX();
+            float y = m.getTranslateY();
+            float margin = Math.max(renderedSize(tp), tp.getWidthDirAdj());
+            float pastRight = x - margin - crop.getWidth();
+            // How far beyond the nearest edge the glyph sits; positive means outside
+            float beyond = Math.max(Math.max(-(x + margin), pastRight),
+                    Math.max(-(y + margin), y - margin - crop.getHeight()));
+            if (beyond > 0 && pastRight > 0 && previous != null && (runningOn || !outside.contains(previous))
+                    && !inMarginZone.contains(previous)
+                    && tp.getXDirAdj() - (previous.getXDirAdj() + previous.getWidthDirAdj())
+                            <= 2 * Math.max(previous.getWidthOfSpace(), 1f)) {
+                runningOn = true;
+            } else {
+                runningOn = false;
+                if (beyond > MARGIN_ZONE_PT) {
+                    outside.add(tp);
+                } else if (beyond > 0) {
+                    inMarginZone.add(tp);
+                    marginZoneInOrder.add(tp);
+                }
+            }
+            if (!tp.getUnicode().isBlank()) {
+                previous = tp;
+            }
+        }
+        if (!inMarginZone.isEmpty() && PdfStructureScanner.looksInstructional(textOf(List.of(marginZoneInOrder)))) {
+            outside.addAll(inMarginZone);
+        }
+        return outside;
     }
 
     private static boolean isTiny(TextPosition tp) {

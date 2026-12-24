@@ -1194,7 +1194,7 @@ public class PdfStructureScanner {
         return name.length() <= 120 ? name : name.substring(0, 120) + "…";
     }
 
-    private boolean looksInstructional(String value) {
+    static boolean looksInstructional(String value) {
         // Normalised so a directive spelled with lookalike characters is still seen
         String candidate = TextNormalizer.normalize(value);
         for (Pattern p : INSTRUCTION_PATTERNS) {
