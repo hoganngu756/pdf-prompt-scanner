@@ -67,6 +67,18 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private final Map<TextPosition, float[]> characterBackgrounds = new java.util.IdentityHashMap<>();
     /** Filled rectangles painted so far on this page, in drawing order. */
     private final List<Fill> fills = new ArrayList<>();
+    /** How many fills had been painted when each glyph was drawn: those after it may cover it. */
+    private final Map<TextPosition, Integer> fillsBeforeGlyph = new java.util.IdentityHashMap<>();
+    /** Glyph-against-later-fill tests made on this page, against {@link #MAX_COVER_WORK_PER_PAGE}. */
+    private long coverWork = 0;
+    private boolean coverWorkExceeded = false;
+    private int pagesNotCheckedForCover = 0;
+    /**
+     * Tests allowed per page. A page of text followed by thousands of shapes
+     * could otherwise make this quadratic; past it, the page is reported as not
+     * fully checked rather than passed as clean.
+     */
+    private static final long MAX_COVER_WORK_PER_PAGE = 20_000_000L;
     /** Rectangles added to the current path, waiting for a paint operator. */
     private final List<Shape> pendingRectangles = new ArrayList<>();
     /** Corners of the subpath being drawn with m/l, to see whether it is a rectangle. */
@@ -253,6 +265,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
         characterColors.clear();
         characterBackgrounds.clear();
         fills.clear();
+        fillsBeforeGlyph.clear();
+        coverWork = 0;
+        coverWorkExceeded = false;
         pendingRectangles.clear();
         resetSubpath();
         clip = null;
@@ -293,6 +308,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         if (rgb != null) {
             characterColors.put(text, rgb);
         }
+        fillsBeforeGlyph.put(text, fills.size());
         float[] background = backgroundBehind(text);
         if (background != null) {
             characterBackgrounds.put(text, background);
@@ -407,6 +423,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 hiddenGlyphs.addAll(run);
             }
             reasons.add(String.format("tiny text (size %.1fpt)", minSizeFound));
+        }
+
+        // Covered by something drawn later: held back until a drawing of the
+        // page shows whether the cover really hides it (see CoveredTextCheck)
+        if (reasons.isEmpty() && saysSomething) {
+            holdCoveredText(text, textPositions, painted.and(this::isCoveredLater));
         }
 
         if (!reasons.isEmpty()) {
@@ -607,6 +629,139 @@ public class HighlightingTextStripper extends PDFTextStripper {
     }
 
     private static final String INVISIBLE_MODE = "invisible text rendering mode (Tr 3)";
+
+    static final String COVERED = "Hidden text via text covered by a shape or image drawn over it";
+
+    /** Lines held back for a drawing of the page; past this, the rest are reported as not checked. */
+    private static final int MAX_COVERED_LINES = 500;
+    private final List<InvisibleLine> coveredLines = new ArrayList<>();
+    private int coveredLinesDropped = 0;
+
+    /**
+     * Text with an opaque shape or image painted over it after it was drawn.
+     * Not reported yet: the shape may be cut down by a clip, the image may be
+     * transparent there, or it may blend rather than cover. The caller draws
+     * the page to see, then hands the lines that really are hidden to
+     * {@link #holdForComparison}.
+     */
+    List<InvisibleLine> getCoveredLines() {
+        return coveredLines;
+    }
+
+    /** Lines past the cap on covered lines, which were not checked at all. */
+    int getCoveredLinesDropped() {
+        return coveredLinesDropped;
+    }
+
+    /** Pages where the search for covered text ran out of its work budget. */
+    int getPagesNotCheckedForCover() {
+        return pagesNotCheckedForCover;
+    }
+
+    /**
+     * Adds lines to those compared with what the page shows before they are
+     * reported, as invisible text is: a scan's text layer with the page image
+     * drawn over it is a copy of what the reader sees, not hidden text.
+     */
+    void holdForComparison(List<InvisibleLine> lines) {
+        for (InvisibleLine line : lines) {
+            if (invisibleLinesReported || invisibleLines.size() >= MAX_INVISIBLE_LINES) {
+                if (visualObfuscationFindings.size() < MAX_VISUAL_FINDINGS) {
+                    visualObfuscationFindings.add(Finding.quoting(line.description(),
+                            "Page " + (line.pageIndex() + 1), truncate(line.text())));
+                    addHighlight(line.pageIndex(), line.box());
+                }
+            } else {
+                invisibleLines.add(line);
+            }
+        }
+    }
+
+    private void holdCoveredText(String text, List<TextPosition> textPositions, Predicate<TextPosition> covered) {
+        List<List<TextPosition>> parts = majorityOf(textPositions, covered)
+                ? List.of(textPositions)
+                : hiddenRuns(textPositions, covered);
+        for (List<TextPosition> part : parts) {
+            if (coveredLines.size() >= MAX_COVERED_LINES) {
+                coveredLinesDropped++;
+                continue;
+            }
+            String quoted = part == textPositions ? text.trim() : textOf(List.of(part));
+            // Figures leave labels under what is drawn over them: the tick
+            // numbers of a plot panel stacked beneath the next, a stray copy
+            // of a box's title. An instruction needs a sentence.
+            if (wordsIn(quoted) < MIN_COVERED_WORDS) {
+                continue;
+            }
+            coveredLines.add(new InvisibleLine(currentPageIndex, computeBoundingBox(part), quoted, COVERED,
+                    part.stream().map(HighlightingTextStripper::revealedGlyph).toList(), false));
+        }
+    }
+
+    /** Words with a letter in them that covered text needs to be reported. */
+    private static final int MIN_COVERED_WORDS = 3;
+
+    private static int wordsIn(String text) {
+        int words = 0;
+        for (String token : text.split("[\\s\\u00a0]+")) {
+            if (token.codePoints().anyMatch(Character::isLetter)) {
+                words++;
+            }
+        }
+        return words;
+    }
+
+    /** Whether an opaque fill or image painted after the glyph reaches its middle. */
+    private boolean isCoveredLater(TextPosition tp) {
+        Integer before = fillsBeforeGlyph.get(tp);
+        if (before == null || before >= fills.size() || coverWorkExceeded) {
+            return false;
+        }
+        try {
+            org.apache.pdfbox.util.Matrix matrix = tp.getTextMatrix();
+            PDRectangle crop = getCurrentPage().getCropBox();
+            float x = matrix.getTranslateX() + crop.getLowerLeftX() + Math.max(tp.getWidth(), 0f) / 2;
+            float y = matrix.getTranslateY() + crop.getLowerLeftY() + 0.35f * renderedSize(tp);
+            for (int i = before; i < fills.size(); i++) {
+                if (++coverWork > MAX_COVER_WORK_PER_PAGE) {
+                    coverWorkExceeded = true;
+                    pagesNotCheckedForCover++;
+                    return false;
+                }
+                if (paints(fills.get(i), x, y)) {
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            // not known to be covered
+        }
+        return false;
+    }
+
+    /**
+     * Whether the fill paints the point. Past the page's budget for outline
+     * tests, any point in its box counts: that only sends the text on to be
+     * checked against a drawing of the page.
+     */
+    private boolean paints(Fill fill, float x, float y) {
+        if (x < fill.minX() || x > fill.maxX() || y < fill.minY() || y > fill.maxY()) {
+            return false;
+        }
+        if (fill.parts() == null && fill.polygon() == null) {
+            return true;
+        }
+        if (polygonWork > MAX_POLYGON_WORK_PER_PAGE) {
+            return true;
+        }
+        if (fill.parts() != null) {
+            for (float[] part : fill.parts()) {
+                polygonWork += part.length / 2;
+            }
+            return insideCompound(fill.parts(), fill.evenOdd(), x, y);
+        }
+        polygonWork += fill.polygon().length / 2;
+        return insidePolygon(fill.polygon(), x, y);
+    }
 
     /** True when a glyph starts before the one beside it is half drawn: two texts laid over each other. */
     private static boolean overlaps(List<TextPosition> glyphs) {

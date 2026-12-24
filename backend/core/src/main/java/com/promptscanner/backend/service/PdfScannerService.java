@@ -70,6 +70,12 @@ public class PdfScannerService {
     @Value("${app.invisible-text.max-line-crops:300}")
     private int invisibleTextMaxLineCrops = InvisibleTextCheck.MAX_LINE_CROPS;
 
+    /** Time and pages for drawing pages to see whether text with something over it shows. */
+    @Value("${app.covered-text.time-limit:15s}")
+    private Duration coveredTextTimeLimit = CoveredTextCheck.TIME_LIMIT;
+    @Value("${app.covered-text.max-pages:10}")
+    private int coveredTextMaxPages = CoveredTextCheck.MAX_PAGES;
+
     /** Whether flagged pages are drawn for the web app's report. */
     @Value("${app.scan.previews:true}")
     private boolean renderPreviews = true;
@@ -244,6 +250,30 @@ public class PdfScannerService {
                 limitations.add("Light text over a gradient, pattern or image background was not checked "
                         + "for hiding: its background colour could not be worked out.");
             }
+            // Text with a shape or image painted over it: drawn to see whether
+            // the cover really hides it, then compared with the page like
+            // invisible text, as a scan may lay its image over its text layer.
+            List<HighlightingTextStripper.InvisibleLine> covered = stripper.getCoveredLines();
+            int coveredUnchecked = stripper.getCoveredLinesDropped();
+            if (!covered.isEmpty()) {
+                CoveredTextCheck.Result drawn = new CoveredTextCheck(previewRenderer,
+                        time.forCheck(coveredTextTimeLimit), coveredTextMaxPages).check(document, covered);
+                stripper.holdForComparison(drawn.hidden());
+                coveredUnchecked += drawn.unchecked().size();
+            }
+            if (coveredUnchecked > 0) {
+                limitsReached = true;
+                limitations.add(String.format("%,d %s of text with a shape or image drawn over %s could not be "
+                                + "checked within the scan's time and page limits, so %s could not be ruled out "
+                                + "as hidden text.", coveredUnchecked, coveredUnchecked == 1 ? "line" : "lines",
+                        coveredUnchecked == 1 ? "it" : "them", coveredUnchecked == 1 ? "it" : "they"));
+            }
+            if (stripper.getPagesNotCheckedForCover() > 0) {
+                int n = stripper.getPagesNotCheckedForCover();
+                limitations.add(String.format("%,d %s too many shapes to check fully for text hidden beneath them.",
+                        n, n == 1 ? "page has" : "pages have"));
+            }
+
             // Invisible text that repeats what the page draws (a scan's OCR layer,
             // outlined figure labels) is a searchable copy, not hidden text.
             List<HighlightingTextStripper.InvisibleLine> invisible = stripper.getInvisibleLines();

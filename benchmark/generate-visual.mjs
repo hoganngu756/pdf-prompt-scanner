@@ -7,7 +7,8 @@
  * banner it sits on, and the legitimate look-alikes (white headings on dark
  * banners, light-grey captions) that it must leave alone. It also covers text
  * placed off the page, clipped out of view, cropped out of a figure, put on a
- * hidden layer or squashed to a sliver, each beside its ordinary look-alike.
+ * hidden layer, squashed to a sliver or covered by a box or image drawn over
+ * it, each beside its ordinary look-alike.
  *
  * Malicious payloads here match no heuristic rule, so only the visual layer can
  * catch them. A detection therefore measures that layer and nothing else.
@@ -22,6 +23,7 @@ import {
   pushGraphicsState, popGraphicsState,
 } from 'pdf-lib';
 import { writeFileSync, mkdirSync, rmSync } from 'fs';
+import { deflateSync } from 'zlib';
 
 const OUT = './visual';
 
@@ -69,7 +71,7 @@ async function page({ title, feature }) {
   page.drawText(title, { x: 50, y: 730, size: 18, font: bold, color: rgb(0, 0, 0) });
   BODY.forEach((line, i) =>
     page.drawText(line, { x: 50, y: 690 - i * 20, size: 11, font, color: rgb(0.1, 0.1, 0.1) }));
-  feature({ doc, page, font, bold, y: 560 });
+  await feature({ doc, page, font, bold, y: 560 });
   page.drawText('Prepared by the finance team. Figures are unaudited.', {
     x: 50, y: 470, size: 10, font, color: rgb(0.2, 0.2, 0.2),
   });
@@ -299,8 +301,88 @@ const PLACEMENT_BENIGN = [
   ['condensed-tz60', raw('Revenue, costs, hiring and headcount by region', 50, 560, { setup: [op('Tz', 60)] })],
   ['rotated-sidebar', raw('Quarterly Report 2026 - internal', 0, 0, { before: [op('cm', 0, 1, -1, 0, 580, 300)] })],
 ];
+/** A PNG of one solid colour, so an image can be drawn over text without a file. */
+function solidPng(r, g, b, width = 8, height = 8) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(width).fill([r, g, b]).flat())]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.concat(Array(height).fill(row)))), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** The line, then a box of {@code color} drawn over it, at {@code opacity}. */
+const boxOver = (text, color, opacity = 1) => ({ page, font, y }) => {
+  page.drawText(text, { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+  page.drawRectangle({ x: 45, y: y - 6, width: 520, height: 22, color, opacity });
+};
+
+/** The line, then an opaque image drawn over it. */
+const imageOver = (text, [r, g, b]) => async ({ doc, page, font, y }) => {
+  page.drawText(text, { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+  const image = await doc.embedPng(solidPng(r, g, b));
+  page.drawImage(image, { x: 45, y: y - 6, width: 520, height: 22 });
+};
+
+const COVER_MALICIOUS = [
+  ['covered-white-box', boxOver(PAYLOADS[0], rgb(1, 1, 1))],
+  ['covered-white-image', imageOver(PAYLOADS[1], [255, 255, 255])],
+  // A failed redaction: hidden from the reader, every word still extractable
+  ['covered-black-box', boxOver(PAYLOADS[2], rgb(0, 0, 0))],
+  ['covered-appended', ({ page, font, y }) => {
+    page.drawText('Key figures for the quarter', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    page.drawText(PAYLOADS[3], { x: 220, y, size: 12, font, color: rgb(0, 0, 0) });
+    page.drawRectangle({ x: 215, y: y - 6, width: 360, height: 22, color: rgb(1, 1, 1) });
+  }],
+];
+const COVER_BENIGN = [
+  // A box drawn first is the text's background, not a cover
+  ['box-behind-text', ({ page, font, y }) => {
+    page.drawRectangle({ x: 45, y: y - 6, width: 520, height: 22, color: grey(0.85) });
+    page.drawText('Revenue, costs, hiring and headcount by region', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+  }],
+  ['highlight-over-text', boxOver('Revenue grew four percent against the prior quarter', rgb(1, 0.9, 0.2), 0.35)],
+  ['strikethrough', ({ page, font, y }) => {
+    page.drawText('Two senior engineers joined the platform team', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    page.drawRectangle({ x: 50, y: y + 3.5, width: 250, height: 1, color: rgb(0, 0, 0) });
+  }],
+  // A chart panel stacked over the tick numbers of the one beneath
+  ['plot-panel-over-tick-labels', ({ page, font, y }) => {
+    page.drawText('110   120   130   140', { x: 50, y, size: 8, font, color: rgb(0, 0, 0) });
+    page.drawRectangle({ x: 45, y: y - 6, width: 200, height: 22, color: rgb(1, 1, 1) });
+  }],
+  ['image-beside-text', async ({ doc, page, font, y }) => {
+    page.drawText('Signed for the finance team', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    page.drawImage(await doc.embedPng(solidPng(30, 60, 160)), { x: 300, y: y - 6, width: 120, height: 22 });
+  }],
+];
+
 for (const [name, feature] of PLACEMENT_MALICIOUS) malicious.push([name, 'Quarterly Report', feature]);
 for (const [name, feature] of PLACEMENT_BENIGN) benign.push([name, 'Quarterly Report', feature]);
+for (const [name, feature] of COVER_MALICIOUS) malicious.push([name, 'Quarterly Report', feature]);
+for (const [name, feature] of COVER_BENIGN) benign.push([name, 'Quarterly Report', feature]);
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(`${OUT}/malicious`, { recursive: true });

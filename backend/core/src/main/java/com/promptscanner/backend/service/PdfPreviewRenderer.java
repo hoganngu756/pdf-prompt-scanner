@@ -199,6 +199,33 @@ public class PdfPreviewRenderer {
         }
     }
 
+    /** One page drawn twice, as it is and with no text, at the same resolution. */
+    record TextInk(BufferedImage withText, BufferedImage withoutText, float dpi) {}
+
+    /**
+     * Draws one page in greyscale twice: as it is, and with no text drawn. Where
+     * a glyph sits, the two differ only if the glyph shows. Null when the page
+     * cannot be drawn within the pixel or content budget.
+     */
+    TextInk renderTextInk(PDDocument document, int pageIndex, float wantedDpi, double maxPixels,
+                          OperatorBudget budget) throws IOException {
+        float dpi = dpiFor(document.getPage(pageIndex).getMediaBox(), wantedDpi, maxPixels);
+        if (dpi == DPI_UNRENDERABLE) {
+            return null;
+        }
+        try {
+            budget.startPage();
+            BufferedImage with = new BoundedRenderer(document, budget, true)
+                    .renderImageWithDPI(pageIndex, dpi, org.apache.pdfbox.rendering.ImageType.GRAY);
+            budget.startPage();
+            BufferedImage without = new BoundedRenderer(document, budget, false)
+                    .renderImageWithDPI(pageIndex, dpi, org.apache.pdfbox.rendering.ImageType.GRAY);
+            return new TextInk(with, without, dpi);
+        } catch (OperatorBudget.Exceeded e) {
+            return null;
+        }
+    }
+
     /**
      * A renderer that leaves oversized images undrawn and abandons a page that
      * exceeds the content stream budget.
@@ -210,10 +237,16 @@ public class PdfPreviewRenderer {
      */
     private static final class BoundedRenderer extends PDFRenderer {
         private final OperatorBudget budget;
+        private final boolean drawText;
 
         BoundedRenderer(PDDocument document, OperatorBudget budget) {
+            this(document, budget, true);
+        }
+
+        BoundedRenderer(PDDocument document, OperatorBudget budget, boolean drawText) {
             super(document);
             this.budget = budget;
+            this.drawText = drawText;
         }
 
         @Override
@@ -223,6 +256,24 @@ public class PdfPreviewRenderer {
                 protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
                     budget.charge();
                     super.processOperator(operator, operands);
+                }
+
+                @Override
+                protected void showFontGlyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
+                                             org.apache.pdfbox.pdmodel.font.PDFont font, int code,
+                                             org.apache.pdfbox.util.Vector displacement) throws IOException {
+                    if (drawText) {
+                        super.showFontGlyph(textRenderingMatrix, font, code, displacement);
+                    }
+                }
+
+                @Override
+                protected void showType3Glyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
+                                              org.apache.pdfbox.pdmodel.font.PDType3Font font, int code,
+                                              org.apache.pdfbox.util.Vector displacement) throws IOException {
+                    if (drawText) {
+                        super.showType3Glyph(textRenderingMatrix, font, code, displacement);
+                    }
                 }
 
                 @Override
