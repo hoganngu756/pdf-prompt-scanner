@@ -92,7 +92,7 @@ To update it, run `git pull` in the `pdf-prompt-scanner` folder and repeat the b
 
 ## Privacy
 
-The web server stores nothing, and scan history stays in your browser. AI analysis is off by default. When you turn it on, up to 100,000 characters of extracted text are sent to Google's Gemini API, whose free tier may use it to improve Google's products, so leave it off for anything sensitive.
+The web server stores nothing, and scan history stays in your browser. The server's own logs record each scan's size and verdict, never the file name or your IP address. AI analysis is off by default. When you turn it on, up to 100,000 characters of extracted text are sent to Google's Gemini API, whose free tier may use it to improve Google's products, so leave it off for anything sensitive.
 
 ## Development
 

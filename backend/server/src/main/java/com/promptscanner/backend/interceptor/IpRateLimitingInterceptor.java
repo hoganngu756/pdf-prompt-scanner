@@ -62,6 +62,14 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
 
     private final Map<String, TokenBucket> buckets = new ConcurrentHashMap<>();
 
+    /**
+     * Keys the pseudonym logged in place of an address. A plain hash would be
+     * no protection: every IPv4 address can be hashed in minutes. With a key
+     * that is never stored, a pseudonym can't be traced back, and since it
+     * changes on every restart, logs from different runs can't be linked either.
+     */
+    private final javax.crypto.Mac pseudonymKey = newPseudonymKey();
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
@@ -85,7 +93,7 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
         TokenBucket bucket = buckets.computeIfAbsent(bucketKey, k -> new TokenBucket(limit, 60000)); // 60s window
 
         if (!bucket.tryConsume()) {
-            log.warn("Rate limit exceeded for IP: {} on endpoint {}", ip, request.getRequestURI());
+            log.warn("Rate limit exceeded for client {} on {} requests", pseudonym(ip), isScan ? "scan" : "read");
             response.setStatus(429); // Too Many Requests
             response.setContentType("application/json");
             response.getWriter().write(isScan
@@ -127,6 +135,28 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
         }
         String candidate = hops[index].trim();
         return candidate.isEmpty() ? request.getRemoteAddr() : candidate;
+    }
+
+    private static javax.crypto.Mac newPseudonymKey() {
+        try {
+            byte[] key = new byte[32];
+            new java.security.SecureRandom().nextBytes(key);
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"));
+            return mac;
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException("HmacSHA256 is unavailable", e);
+        }
+    }
+
+    /** A short stand-in for an address, the same for one client throughout this run. */
+    private String pseudonym(String address) {
+        byte[] digest;
+        // A Mac is not thread-safe, and this runs only for refused requests
+        synchronized (pseudonymKey) {
+            digest = pseudonymKey.doFinal(address.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return java.util.HexFormat.of().formatHex(digest, 0, 4);
     }
 
     /**

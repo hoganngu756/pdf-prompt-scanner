@@ -37,13 +37,11 @@ public class ScanOrchestrationService {
         this.llmScannerService = llmScannerService;
     }
 
-    public ScanResponse orchestrateScan(String fileName, byte[] pdf, boolean useLLM, boolean useHeuristics)
-            throws IOException {
-        return orchestrateScan(fileName, pdf, useLLM, useHeuristics, () -> {});
+    public ScanResponse orchestrateScan(byte[] pdf, boolean useLLM, boolean useHeuristics) throws IOException {
+        return orchestrateScan(pdf, useLLM, useHeuristics, () -> {});
     }
 
     /**
-     * @param fileName         for the log only
      * @param documentReleased called once the PDF has been read and its pages
      *                         rendered, before the text is sent for analysis.
      *                         What is left is text and images already in the
@@ -51,10 +49,13 @@ public class ScanOrchestrationService {
      *                         its place then instead of holding it while the AI
      *                         layer answers.
      */
-    public ScanResponse orchestrateScan(String fileName, byte[] pdf, boolean useLLM, boolean useHeuristics,
+    public ScanResponse orchestrateScan(byte[] pdf, boolean useLLM, boolean useHeuristics,
                                         Runnable documentReleased) throws IOException {
         ScanResponse response = new ScanResponse();
-        log.info("Orchestrating scan for file: {} | Size: {} bytes", fileName, pdf.length);
+        // File names are left out of the log: they can say what a private document
+        // is about. A random ID ties this scan's lines together instead.
+        String scanId = java.util.HexFormat.of().toHexDigits(java.util.concurrent.ThreadLocalRandom.current().nextInt());
+        log.info("Scan {} started | size: {} bytes", scanId, pdf.length);
 
         PdfScannerService.PdfData pdfData = pdfScannerService.processPdf(
                 pdf, useHeuristics ? heuristicScannerService.patterns() : List.of());
@@ -109,7 +110,7 @@ public class ScanOrchestrationService {
         response.setLimitsReached(pdfData.limitsReached());
         response.setVerdict(Verdicts.decide(response));
 
-        log.info("Scan complete for {} | verdict: {}", fileName, response.getVerdict().state().json());
+        log.info("Scan {} complete | verdict: {}", scanId, response.getVerdict().state().json());
         return response;
     }
 }

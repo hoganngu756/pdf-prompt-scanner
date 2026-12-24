@@ -156,4 +156,38 @@ class IpRateLimitingInterceptorTest {
         }
         assertFalse(scan("9.9.9.9"), "all of these are the same client");
     }
+
+    @Test
+    void logsAPseudonymRatherThanTheAddressOfAClientOverTheLimit() throws Exception {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
+                org.slf4j.LoggerFactory.getLogger(IpRateLimitingInterceptor.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logs =
+                new ch.qos.logback.core.read.ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            for (String ip : new String[] {"203.0.113.7", "198.51.100.4"}) {
+                for (int i = 0; i < SCAN_LIMIT + 2; i++) {
+                    scan(ip);
+                }
+            }
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        java.util.List<String> lines = logs.list.stream()
+                .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).toList();
+        assertEquals(4, lines.size(), lines.toString());
+        lines.forEach(line -> {
+            assertFalse(line.contains("203.0.113") || line.contains("198.51.100"), line);
+            assertTrue(line.contains("client "), line);
+        });
+        // The same client keeps the same pseudonym, so repeated abuse still stands out
+        assertEquals(pseudonymIn(lines.get(0)), pseudonymIn(lines.get(1)));
+        assertNotEquals(pseudonymIn(lines.get(0)), pseudonymIn(lines.get(2)));
+    }
+
+    private static String pseudonymIn(String line) {
+        return line.replaceAll(".*client (\\S+).*", "$1");
+    }
 }

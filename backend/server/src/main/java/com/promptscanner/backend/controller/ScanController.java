@@ -113,7 +113,7 @@ public class ScanController {
         };
         try {
             return ResponseEntity.ok(
-                    scanOrchestrationService.orchestrateScan(file.getOriginalFilename(), file.getBytes(),
+                    scanOrchestrationService.orchestrateScan(file.getBytes(),
                             useLLM, useHeuristics, releaseSlot));
         } catch (ScanLimitException e) {
             response.setError(e.getMessage());

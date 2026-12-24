@@ -151,7 +151,7 @@ final class ScanCommand {
         }
         ScanResponse response;
         try {
-            response = scanner.orchestrateScan(name, pdf, options.ai(), options.rules());
+            response = scanner.orchestrateScan(pdf, options.ai(), options.rules());
         } catch (IllegalArgumentException e) {
             // Our own message, about the file: not a PDF, password-protected, too large
             return failed(name, e.getMessage());
