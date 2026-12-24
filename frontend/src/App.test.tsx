@@ -148,3 +148,31 @@ describe('tabs in the URL', () => {
     expect(screen.getByRole('link', { name: 'Scanner' }).getAttribute('aria-current')).toBe('page');
   });
 });
+
+describe('reopening a scan from history', () => {
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  it('shows the saved report on the scanner tab', async () => {
+    vi.spyOn(api, 'scan').mockResolvedValue({
+      verdict: { state: 'injection', headline: 'Injection detected', summary: '1 of 3 checks flagged this document.' },
+      visualObfuscationResult: { safe: false, findings: [{ description: 'White text on page 2' }] },
+      previewImagesBase64: ['aGVsbG8='],
+      previewPageNumbers: [2],
+    });
+    render(<App />);
+    choose(pdf('report.pdf'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /run scan/i })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /back to start/i })));
+
+    await act(async () => {
+      window.location.hash = '#history';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /open the report for report\.pdf/i })));
+
+    expect(window.location.hash).toBe('#scan');
+    expect(document.querySelector('.verdict-headline')?.textContent).toBe('Injection detected');
+    expect(screen.getByText('White text on page 2')).toBeTruthy();
+    expect(screen.getByText(/page previews are not kept/i)).toBeTruthy();
+  });
+});

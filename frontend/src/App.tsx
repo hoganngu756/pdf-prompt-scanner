@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import Header, { tabFromUrl } from './components/Header'
 import UploadSection from './components/UploadSection'
 import ResultsDashboard from './components/ResultsDashboard'
@@ -13,7 +13,9 @@ import './index.css'
 
 import { api, ApiError } from './api'
 import { verdictOf } from './verdict'
-import { loadHistory, recordScan, clearHistory, restoreHistory, HistoryEntry } from './scanHistory'
+import {
+  loadHistory, recordScan, clearHistory, restoreHistory, loadReport, loadReports, loadReportIds, HistoryEntry,
+} from './scanHistory'
 
 function App() {
   const [file, setFile] = useState<File | null>(null)
@@ -36,6 +38,10 @@ function App() {
     return () => window.removeEventListener('hashchange', follow)
   }, [])
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory())
+  // Reports change only when the list does
+  const reportIds = useMemo(() => loadReportIds(), [history])
+  /** The history entry on screen, when a saved report was reopened rather than scanned. */
+  const [reopened, setReopened] = useState<HistoryEntry | null>(null)
 
   // Mirrors spring.servlet.multipart.max-file-size on the backend. Checking here
   // saves the user a full upload that the server would only reject at the end.
@@ -49,6 +55,7 @@ function App() {
     setLoading(false)
     setCancelled(false)
     setResults(null)
+    setReopened(null)
   }
 
   const backToStart = () => {
@@ -99,6 +106,7 @@ function App() {
     setLoading(true)
     setResults(null)
     setCancelled(false)
+    setReopened(null)
 
     try {
       const scanResults = await api.scan(targetFile, useLLM, useHeuristics, controller.signal)
@@ -131,18 +139,34 @@ function App() {
   // less interruptive than a confirm dialog and covers the same mistake.
   const handleClearHistory = () => {
     const cleared = history
+    const clearedReports = loadReports()
     setHistory(clearHistory())
     toast((t) => (
       <span className="toast-undo">
         Scan history cleared
         <button
           className="btn-secondary"
-          onClick={() => { setHistory(restoreHistory(cleared)); toast.dismiss(t.id) }}
+          onClick={() => { setHistory(restoreHistory(cleared, clearedReports)); toast.dismiss(t.id) }}
         >
           Undo
         </button>
       </span>
     ), { duration: 8000 })
+  }
+
+  const openReport = (entry: HistoryEntry) => {
+    const report = loadReport(entry.id)
+    if (!report) {
+      toast.error(`The report for "${entry.fileName}" is no longer saved.`)
+      return
+    }
+    discardScan()
+    setFile(null)
+    setResults(report)
+    setReopened(entry)
+    // Switched here too: the URL's change event arrives only after this click
+    setActiveTab('scan')
+    window.location.hash = '#scan'
   }
 
   const handleScan = () => {
@@ -237,10 +261,18 @@ function App() {
                 Back to start
               </button>
             )}
+            {reopened && results && !loading && (
+              <p className="reopened-note">
+                Reopened from your history: scanned{' '}
+                {new Date(reopened.scannedAt).toLocaleString(undefined, {
+                  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+                })}. Page previews are not kept.
+              </p>
+            )}
             <ResultsDashboard
               results={results}
               loading={loading}
-              fileName={file?.name}
+              fileName={file?.name ?? reopened?.fileName}
               onRetry={file ? () => runScan(file) : undefined}
               onCancel={cancelScan}
             />
@@ -258,7 +290,7 @@ function App() {
       )}
 
       {activeTab === 'history' && (
-        <HistoryTable history={history} onClear={handleClearHistory} />
+        <HistoryTable history={history} onClear={handleClearHistory} reportIds={reportIds} onOpen={openReport} />
       )}
 
       {activeTab === 'rules' && (

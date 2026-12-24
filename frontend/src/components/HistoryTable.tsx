@@ -1,12 +1,15 @@
 import { Trash2 } from 'lucide-react';
-import { HistoryEntry } from '../scanHistory';
+import { HistoryEntry, MAX_REPORTS } from '../scanHistory';
 
 interface HistoryTableProps {
   history: HistoryEntry[];
   onClear: () => void;
+  /** Entries whose full report was kept, so they can be reopened. */
+  reportIds: Set<string>;
+  onOpen: (entry: HistoryEntry) => void;
 }
 
-export default function HistoryTable({ history, onClear }: HistoryTableProps) {
+export default function HistoryTable({ history, onClear, reportIds, onOpen }: HistoryTableProps) {
   return (
     <>
       <div className="page-header">
@@ -14,6 +17,10 @@ export default function HistoryTable({ history, onClear }: HistoryTableProps) {
         <p>
           Documents you have scanned in this browser. This history is not shared, and
           the server keeps no record of any scan.
+        </p>
+        <p>
+          The last {MAX_REPORTS} reports can be reopened. They include text quoted from
+          the documents, and stay in this browser until you clear the history.
         </p>
       </div>
 
@@ -48,7 +55,18 @@ export default function HistoryTable({ history, onClear }: HistoryTableProps) {
                         month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit',
                       })}
                     </td>
-                    <td className="cell-filename">{entry.fileName}</td>
+                    <td className="cell-filename">
+                      {reportIds.has(entry.id) ? (
+                        <button
+                          type="button"
+                          className="link-btn"
+                          aria-label={`Open the report for ${entry.fileName}`}
+                          onClick={() => onOpen(entry)}
+                        >
+                          {entry.fileName}
+                        </button>
+                      ) : entry.fileName}
+                    </td>
                     <td>
                       <span className={`status is-sentence is-${entry.state}`}>{entry.headline}</span>
                     </td>

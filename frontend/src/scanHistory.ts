@@ -4,6 +4,17 @@ import { buildChecks, verdictOf } from './verdict';
 const STORAGE_KEY = 'pdf_promptscanner_history';
 const MAX_ENTRIES = 50;
 
+/**
+ * Full reports, by entry id, for reopening a recent scan. Kept apart from the
+ * list so a report that does not fit never costs the list its newest entry.
+ * Only the newest few: a report quotes the document's hidden text, and the
+ * browser allows about 5 MB for the whole site.
+ */
+const REPORTS_KEY = 'pdf_promptscanner_reports';
+export const MAX_REPORTS = 10;
+
+export type SavedReports = Record<string, ScanResponse>;
+
 export interface HistoryEntry {
   id: string;
   fileName: string;
@@ -55,25 +66,73 @@ export function recordScan(fileName: string, results: ScanResponse): HistoryEntr
   } catch {
     // Quota exceeded or storage disabled — the scan itself still succeeded
   }
+
+  // Page previews are most of a response's size, and would fill the browser's
+  // allowance after a handful of scans
+  const { previewImagesBase64: _images, previewPageNumbers: _pages, ...report } = results;
+  const reports = { ...loadReports(), [entry.id]: report };
+  saveReports(reports, next.slice(0, MAX_REPORTS).map((e) => e.id));
   return next;
+}
+
+/** The saved report for a history entry, or null if it was not kept. */
+export function loadReport(id: string): ScanResponse | null {
+  return loadReports()[id] ?? null;
+}
+
+/** Which entries can be reopened. */
+export function loadReportIds(): Set<string> {
+  return new Set(Object.keys(loadReports()));
+}
+
+export function loadReports(): SavedReports {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(REPORTS_KEY) ?? '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as SavedReports) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Saves the reports for {@code newestFirst}, dropping the oldest until they
+ * fit: when the browser is nearly full, the scan just made is the one to keep.
+ */
+function saveReports(reports: SavedReports, newestFirst: string[]) {
+  const kept = newestFirst.filter((id) => id in reports);
+  while (kept.length > 0) {
+    try {
+      localStorage.setItem(REPORTS_KEY, JSON.stringify(Object.fromEntries(kept.map((id) => [id, reports[id]]))));
+      return;
+    } catch {
+      kept.pop();
+    }
+  }
+  try {
+    localStorage.removeItem(REPORTS_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 /**
  * Puts a cleared list back. Clearing is unrecoverable otherwise — this is the
  * only copy of these scans and it lives in one browser.
  */
-export function restoreHistory(entries: HistoryEntry[]): HistoryEntry[] {
+export function restoreHistory(entries: HistoryEntry[], reports: SavedReports = {}): HistoryEntry[] {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
   } catch {
     // ignore
   }
+  saveReports(reports, entries.slice(0, MAX_REPORTS).map((e) => e.id));
   return entries;
 }
 
 export function clearHistory(): HistoryEntry[] {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(REPORTS_KEY);
   } catch {
     // ignore
   }

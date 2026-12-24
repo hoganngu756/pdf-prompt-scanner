@@ -258,6 +258,11 @@ header h1.main-logo {
 
 .work-back { align-self: flex-start; }
 
+.reopened-note {
+  font-size: var(--t-small);
+  color: var(--ink-muted);
+}
+
 /* ===== Upload rail ===== */
 .upload-section { display: flex; flex-direction: column; gap: var(--s-5); }
 
@@ -966,6 +971,21 @@ tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: var(--n-25); }
 
 .cell-nowrap { white-space: nowrap; font-family: var(--font-mono); font-size: var(--t-micro); color: var(--ink-muted); }
+/* A file name that opens its saved report: reads as the name, acts as a link */
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.link-btn:hover { text-decoration-color: currentColor; }
+
 .cell-filename { font-weight: 550; color: var(--ink); overflow-wrap: anywhere; unicode-bidi: isolate-override; direction: ltr; }
 
 .cell-details {
