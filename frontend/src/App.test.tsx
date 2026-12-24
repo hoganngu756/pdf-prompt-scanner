@@ -74,3 +74,43 @@ describe('choosing a file over the size limit', () => {
     expect(scan).not.toHaveBeenCalled();
   });
 });
+
+describe('the upload box', () => {
+  it('shows small files in KB rather than as 0.00 MB', () => {
+    render(<App />);
+    choose(new File([new Uint8Array(42 * 1024)], 'small.pdf', { type: 'application/pdf' }));
+    expect(screen.getByText('42 KB')).toBeTruthy();
+  });
+
+  it('shows larger files in MB', () => {
+    render(<App />);
+    choose(new File([new Uint8Array(2.5 * 1024 * 1024)], 'big.pdf', { type: 'application/pdf' }));
+    expect(screen.getByText('2.5 MB')).toBeTruthy();
+  });
+});
+
+describe('AI analysis', () => {
+  it('is off until the user turns it on, so no text goes to Google by default', async () => {
+    const scan = vi.spyOn(api, 'scan').mockResolvedValue({ visualObfuscationResult: { safe: true, findings: [] } });
+    render(<App />);
+
+    expect(screen.getByRole('checkbox', { name: /ai context analysis/i })).toHaveProperty('checked', false);
+    choose(pdf('report.pdf'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /run scan/i })));
+
+    expect(scan.mock.calls[0][1]).toBe(false);
+  });
+});
+
+describe('back to start', () => {
+  it('moves keyboard focus to the upload box, not the top of the page', async () => {
+    vi.spyOn(api, 'scan').mockResolvedValue({ visualObfuscationResult: { safe: true, findings: [] } });
+    render(<App />);
+    choose(pdf('report.pdf'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /run scan/i })));
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /back to start/i })));
+
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /choose a pdf to scan/i }));
+  });
+});

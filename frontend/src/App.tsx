@@ -17,12 +17,15 @@ import { loadHistory, recordScan, clearHistory, restoreHistory, HistoryEntry } f
 
 function App() {
   const [file, setFile] = useState<File | null>(null)
-  const [useLLM, setUseLLM] = useState(true)
+  // Off until asked for: it sends the document's text to Google, and a first-time
+  // visitor may not read the note before dropping in a sensitive file
+  const [useLLM, setUseLLM] = useState(false)
   const [useHeuristics, setUseHeuristics] = useState(true)
   const [results, setResults] = useState<ScanResponse | null>(null)
   const [cancelled, setCancelled] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const workRef = useRef<HTMLDivElement>(null)
+  const dropZoneRef = useRef<HTMLDivElement>(null)
   const [loading, setLoading] = useState(false)
   const [activeTab, setActiveTab] = useState('scan')
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory())
@@ -44,6 +47,8 @@ function App() {
   const backToStart = () => {
     discardScan()
     setFile(null)
+    // The button removes itself, which would drop focus to the top of the page
+    dropZoneRef.current?.focus()
   }
 
   const acceptFile = (candidate: File): boolean => {
@@ -214,6 +219,7 @@ function App() {
               setUseLLM={setUseLLM}
               loading={loading}
               handleScan={handleScan}
+              dropZoneRef={dropZoneRef}
             />
           </div>
           <div className="work" ref={workRef}>

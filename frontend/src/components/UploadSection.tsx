@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import { FileUp, FileText, ScanSearch, Loader2 } from 'lucide-react';
 
 interface UploadSectionProps {
@@ -12,6 +12,16 @@ interface UploadSectionProps {
   setUseLLM: (val: boolean) => void;
   loading: boolean;
   handleScan: () => void;
+  /** The drop zone, so the page can return keyboard focus to it. */
+  dropZoneRef?: RefObject<HTMLDivElement | null>;
+}
+
+/** "42 KB" below a megabyte, "2.5 MB" above: every sample is well under one. */
+function formatSize(bytes: number): string {
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export default function UploadSection({
@@ -24,6 +34,7 @@ export default function UploadSection({
   setUseLLM,
   loading,
   handleScan,
+  dropZoneRef,
 }: UploadSectionProps) {
   const [dragActive, setDragActive] = useState(false);
 
@@ -51,6 +62,7 @@ export default function UploadSection({
       <h3 className="rail-heading">Document</h3>
 
       <div
+        ref={dropZoneRef}
         className={`file-drop-zone ${dragActive ? 'active' : ''} ${file ? 'has-file' : ''}`}
         role="button"
         tabIndex={0}
@@ -68,7 +80,7 @@ export default function UploadSection({
           {file ? <FileText size={22} /> : <FileUp size={22} />}
         </div>
         <p className="file-drop-title">{file ? file.name : 'Drop a PDF here'}</p>
-        <p>{file ? `${(file.size / 1024 / 1024).toFixed(2)} MB` : 'or click to browse · max 10 MB'}</p>
+        <p>{file ? formatSize(file.size) : 'or click to browse · max 10 MB'}</p>
         <input
           id="file-upload"
           type="file"
@@ -95,9 +107,9 @@ export default function UploadSection({
             AI context analysis
           </label>
           <p className="option-desc">Gemini judges intent, catching injections no rule covers.</p>
-          <p className="option-desc">
+          <p className="option-desc option-warning">
             Sends the document's text to Google, which may use it to improve its products.
-            Turn off for sensitive files.
+            Leave off for sensitive files.
           </p>
         </div>
 

@@ -336,6 +336,10 @@ header h1.main-logo {
   padding: var(--s-2) 0;
 }
 
+/* A separate point from the description above it, so it reads as a warning
+   rather than more of the feature's description */
+.option-warning { margin-top: var(--s-2); }
+
 .settings-always { margin-top: var(--s-2); }
 
 .toggle-label input[type='checkbox'] {
