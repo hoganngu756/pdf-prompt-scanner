@@ -1,5 +1,5 @@
 import { ScanResponse } from './types';
-import { buildChecks, overallVerdict } from './verdict';
+import { buildChecks, verdictOf } from './verdict';
 
 const STORAGE_KEY = 'pdf_promptscanner_history';
 const MAX_ENTRIES = 50;
@@ -36,7 +36,7 @@ export function loadHistory(): HistoryEntry[] {
 /** Records a completed scan, newest first, keeping the list bounded. */
 export function recordScan(fileName: string, results: ScanResponse): HistoryEntry[] {
   const checks = buildChecks(results);
-  const verdict = overallVerdict(checks);
+  const verdict = verdictOf(results);
 
   const entry: HistoryEntry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

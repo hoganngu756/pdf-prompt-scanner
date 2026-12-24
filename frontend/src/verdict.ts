@@ -20,11 +20,8 @@ export interface Verdict {
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
-/** Not a detection layer, so it is left out of the "N of M checks" counts. */
+/** What the scan did not examine. Not a check of its own. */
 const COVERAGE = 'Scan coverage';
-
-/** The layers that read the text for injected instructions. Both are optional. */
-const TEXT_CHECKS = ['Heuristic rules', 'AI context analysis'];
 
 /** Flattens a scan response into the rows the report renders. */
 export function buildChecks(results: ScanResponse): Check[] {
@@ -99,54 +96,29 @@ export function buildChecks(results: ScanResponse): Check[] {
   return checks;
 }
 
+const STATES: Record<string, CheckState> = {
+  injection: 'danger',
+  clean: 'safe',
+  inconclusive: 'warn',
+};
+
 /**
- * Collapses the checks into the single answer the user came for.
+ * The backend's verdict, in the form the page shows.
  *
- * A heuristic engine with no rules loaded is inconclusive rather than clean: it
- * examined nothing, so it cannot vouch for the file. Reporting that as "safe" is
- * the same failure mode the backend's fail-closed rules guard against.
+ * The backend works it out, so the web app and the command-line tool can never
+ * disagree about a document. A response without one, or with a state this page
+ * does not know, is inconclusive: nothing here may turn into "No injection
+ * found" by default.
  */
-export function overallVerdict(checks: Check[]): Verdict {
-  const layers = checks.filter((c) => c.name !== COVERAGE);
-  const flagged = layers.filter((c) => c.state === 'danger').length;
-
-  if (flagged > 0) {
-    return {
-      state: 'danger',
-      headline: 'Injection detected',
-      summary: `${flagged} of ${layers.length} ${plural(layers.length, 'check', 'checks')} flagged this document. Do not pass it to an AI system unmodified.`,
-    };
-  }
-
-  if (checks.some((c) => c.name === COVERAGE)) {
+export function verdictOf(results: ScanResponse): Verdict {
+  const verdict = results.verdict;
+  const state = verdict ? STATES[verdict.state] : undefined;
+  if (!verdict || !state) {
     return {
       state: 'warn',
       headline: 'Inconclusive',
-      summary: 'Part of this document could not be analysed, so it has not been fully examined.',
+      summary: 'The scanner did not return a verdict, so this document has not been fully examined.',
     };
   }
-
-  if (checks.some((c) => c.state === 'warn')) {
-    return {
-      state: 'warn',
-      headline: 'Inconclusive',
-      summary: 'A check could not run properly, so this document has not been fully examined.',
-    };
-  }
-
-  // The other layers find hidden text and suspicious structure, but neither
-  // reads what the text says. An injection in plain sight passes both.
-  if (!layers.some((c) => TEXT_CHECKS.includes(c.name))) {
-    return {
-      state: 'warn',
-      headline: 'Inconclusive',
-      summary: 'The text was not checked for injected instructions. Turn on heuristic rules or AI analysis and scan again.',
-    };
-  }
-
-  return {
-    state: 'safe',
-    headline: 'No injection found',
-    summary: `All ${layers.length} checks passed. No hidden instructions, disguised text, or suspicious document structure were detected.`,
-  };
+  return { state, headline: verdict.headline, summary: verdict.summary };
 }

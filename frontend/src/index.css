@@ -468,6 +468,18 @@ header h1.main-logo {
   overflow-wrap: anywhere;
 }
 
+.verdict-cli {
+  margin-top: var(--s-3);
+  font-size: var(--t-small);
+  color: var(--ink-secondary);
+}
+
+.verdict-cli a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .verdict-meta {
   margin-top: var(--s-3);
   font-family: var(--font-mono);

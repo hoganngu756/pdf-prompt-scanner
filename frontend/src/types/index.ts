@@ -40,7 +40,16 @@ export interface DocumentStructureResult {
   findings: Finding[];
 }
 
+/** The scan's overall answer, worked out by the backend. */
+export interface ScanVerdict {
+  state: 'injection' | 'clean' | 'inconclusive';
+  headline: string;
+  summary: string;
+}
+
 export interface ScanResponse {
+  /** Absent when the scan failed (see `error`). */
+  verdict?: ScanVerdict;
   heuristicResult?: HeuristicResult;
   llmResult?: LlmResult;
   visualObfuscationResult?: VisualObfuscationResult;
@@ -53,4 +62,8 @@ export interface ScanResponse {
   /** Parts of the document that were not examined in full. Non-empty means the
    *  scan cannot vouch for the whole file. */
   limitations?: string[];
+  /** Part of the file went unexamined because of the web app's own time, page
+   *  or size limits, which the command-line tool lifts. Also set on a refusal
+   *  for being over the page or size limit. */
+  limitsReached?: boolean;
 }

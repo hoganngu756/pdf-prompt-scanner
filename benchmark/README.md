@@ -25,7 +25,7 @@ Start the backend with a higher rate limit:
 
 ```bash
 cd backend
-APP_SCAN_RATELIMITRPM=1000 ./mvnw spring-boot:run
+APP_SCAN_RATELIMITRPM=1000 ./mvnw -pl server -am spring-boot:run
 ```
 
 Then, in another terminal:

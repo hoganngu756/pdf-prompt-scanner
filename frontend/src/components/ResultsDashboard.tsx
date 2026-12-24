@@ -3,7 +3,8 @@ import {
   AlertTriangle, ShieldCheck, HelpCircle, ChevronLeft, ChevronRight, Loader2, RotateCw,
 } from 'lucide-react';
 import { ScanResponse } from '../types';
-import { buildChecks, overallVerdict, Check } from '../verdict';
+import { buildChecks, verdictOf, Check } from '../verdict';
+import { CLI_DOCS_URL } from '../config';
 
 // A single check can carry hundreds of findings — the backend caps visual findings
 // at 200 and structure findings at 400 more. Past the first handful nobody is
@@ -22,6 +23,23 @@ function markMatch(quote: string, match?: string) {
       <mark className="evidence-match">{match}</mark>
       {quote.slice(at + match.length)}
     </>
+  );
+}
+
+/**
+ * Points to the command-line tool when the web app's own limits, not the file,
+ * kept it from being examined in full. Shown only then: suggesting another tool
+ * after a scan that covered everything would only add noise.
+ */
+function CliSuggestion({ refused }: { refused: boolean }) {
+  return (
+    <p className="verdict-cli">
+      {refused
+        ? 'This file is over the web app\'s size or page limit. '
+        : 'Part of this file went unexamined because of the web app\'s time and page limits. '}
+      The command-line tool runs the same checks on your own computer, without them.{' '}
+      <a href={CLI_DOCS_URL} target="_blank" rel="noopener noreferrer">How to run it</a>
+    </p>
   );
 }
 
@@ -110,8 +128,11 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
           <AlertTriangle size={22} />
         </div>
         <div>
-          <h3 className="verdict-headline">Scan failed</h3>
+          {/* Over a limit, the file was never examined: nothing failed, and
+              "Scan failed" would read as a fault in the file or the scanner. */}
+          <h3 className="verdict-headline">{results.limitsReached ? 'File not scanned' : 'Scan failed'}</h3>
           <p className="verdict-summary">{results.error}</p>
+          {results.limitsReached && <CliSuggestion refused />}
           {fileName && (
             <div className="verdict-meta">
               <span>{fileName}</span>
@@ -130,7 +151,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
 
   const checks: Check[] = buildChecks(results);
 
-  const verdict = overallVerdict(checks);
+  const verdict = verdictOf(results);
   const previews = results.previewImagesBase64 ?? [];
   const pageNumbers = results.previewPageNumbers;
   const sourcePage = pageNumbers?.[currentIndex];
@@ -146,6 +167,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
         <div>
           <h3 className="verdict-headline">{verdict.headline}</h3>
           <p className="verdict-summary">{verdict.summary}</p>
+          {verdict.state === 'warn' && results.limitsReached && <CliSuggestion refused={false} />}
           {fileName && (
             <div className="verdict-meta">
               <span>{fileName}</span>

@@ -56,3 +56,21 @@ describe('leaving a finished scan', () => {
     expect(screen.getByRole('button', { name: /run scan/i })).toHaveProperty('disabled', true);
   });
 });
+
+describe('choosing a file over the size limit', () => {
+  it('says so where the result goes and points to the command-line tool, without uploading', () => {
+    const scan = vi.spyOn(api, 'scan');
+    render(<App />);
+    const big = pdf('big-report.pdf');
+    Object.defineProperty(big, 'size', { value: 11 * 1024 * 1024 });
+
+    choose(big);
+
+    expect(document.querySelector('.verdict-headline')?.textContent).toBe('File not scanned');
+    expect(document.querySelector('.verdict-summary')?.textContent).toContain('big-report.pdf" is 11.0 MB');
+    expect(screen.getByRole('status').textContent).toMatch(/^File not scanned\./);
+    expect(screen.getByRole('link', { name: 'How to run it' })).toBeDefined();
+    expect(screen.getByRole('button', { name: /run scan/i })).toHaveProperty('disabled', true);
+    expect(scan).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Logs go to stderr, so stdout holds only the report and can be piped. -->
+<configuration>
+	<appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+		<target>System.err</target>
+		<encoder>
+			<pattern>%-5level %logger{0}: %msg%n</pattern>
+		</encoder>
+	</appender>
+	<!-- PDFBox warns about every font quirk of ordinary documents; -v shows them -->
+	<logger name="org.apache.pdfbox" level="ERROR"/>
+	<logger name="org.apache.fontbox" level="ERROR"/>
+	<root level="WARN">
+		<appender-ref ref="STDERR"/>
+	</root>
+</configuration>

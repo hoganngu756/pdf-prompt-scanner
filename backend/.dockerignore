@@ -8,7 +8,7 @@
 **/.env.*
 
 # Build output and local scratch: never needed, and they bloat the context.
-target/
+**/target/
 *.pdf
 HELP.md
 

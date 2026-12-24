@@ -52,6 +52,31 @@ jobs:
       - name: Package
         run: ./mvnw --batch-mode package -DskipTests
 
+      # Runs the built tool through its launcher, as a user would. The unit tests
+      # cover the command's logic; this catches a broken jar, launcher or exit
+      # status, which scripts gating on the tool depend on. No Tesseract here,
+      # so the files are ones whose verdict does not depend on OCR.
+      - name: Command-line tool
+        working-directory: .
+        run: |
+          sh -n bin/promptscanner
+          expect() {
+            want=$1; shift
+            set +e; bin/promptscanner "$@" > out.txt 2> err.txt; got=$?; set -e
+            if [ "$got" -ne "$want" ]; then
+              echo "promptscanner $*: exit $got, expected $want"; cat out.txt err.txt; exit 1
+            fi
+          }
+          expect 0 benchmark/corpus/benign/bng_000.pdf
+          grep -q "No injection found" out.txt
+          expect 1 benchmark/corpus/malicious/mal_001_white.pdf
+          grep -q "Injection detected" out.txt
+          expect 3 missing.pdf
+          expect 64 --no-such-option
+          # One entry per file, and the worst result decides the exit status
+          expect 1 --json benchmark/corpus/benign/bng_000.pdf benchmark/corpus/malicious/mal_001_white.pdf
+          python3 -c "import json; r = json.load(open('out.txt')); assert [e['verdict']['state'] for e in r] == ['clean', 'injection'], r"
+
   frontend:
     name: Frontend (Node 20)
     runs-on: ubuntu-latest
@@ -130,7 +155,7 @@ jobs:
       # the benchmark sends several hundred requests from one address.
       - name: Start backend
         run: |
-          java -jar backend/target/backend-*.jar --app.scan.rate-limit-rpm=100000 > backend.log 2>&1 &
+          java -jar backend/server/target/server-*.jar --app.scan.rate-limit-rpm=100000 > backend.log 2>&1 &
           for i in $(seq 60); do
             curl -sf http://localhost:8080/api/rules > /dev/null && exit 0
             sleep 1

@@ -6,7 +6,7 @@ import { api } from '../api';
 /**
  * Read-only view of the detection rule set.
  *
- * Rules are configuration (backend/src/main/resources/heuristic-rules.yml), not
+ * Rules are configuration (backend/core/src/main/resources/heuristic-rules.yml), not
  * runtime state, so a change is a reviewable diff and the API has no write path
  * or credential to protect.
  */
@@ -95,7 +95,7 @@ export default function RulesManager() {
             </table>
           </div>
           <p className="field-hint table-footnote">
-            Edit <code>backend/src/main/resources/heuristic-rules.yml</code> and restart the
+            Edit <code>backend/core/src/main/resources/heuristic-rules.yml</code> and restart the
             server to change this set.
           </p>
         </>
