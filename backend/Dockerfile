@@ -38,7 +38,18 @@ USER scanner
 # which takes the whole server down on the first scanned PDF.
 ENV TESSDATA_PREFIX=/usr/share/tesseract-ocr/4.00/tessdata
 
+# Memory outside the Java heap -- Tesseract, fonts, the JVM's own code and
+# metadata -- comes to about 250 MB under load, and the container is killed,
+# not slowed, when the total passes its limit (512 MB on Render's free tier).
+# - glibc gives each thread its own malloc arena by default, up to 8 per CPU
+#   of the host, and they hold on to freed memory. Two is plenty here.
+# - Tesseract otherwise starts a thread per host CPU for each page it reads,
+#   which on a fraction of a CPU only adds contention: scans run twice as fast
+#   with one.
+ENV MALLOC_ARENA_MAX=2 \
+    OMP_THREAD_LIMIT=1
+
 EXPOSE 8080
-# The JVM's default heap is a quarter of the container's memory, too little for
-# several scans at once. The rest is left for Tesseract and other native memory.
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-jar", "app.jar"]
+# 35% of 512 MB is a heap of about 180 MB. At 60% the benchmarks plus the
+# real-world set got the container killed; at 35% they peaked at 443 MB.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=35", "-jar", "app.jar"]
