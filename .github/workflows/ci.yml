@@ -104,6 +104,59 @@ jobs:
       - name: Build
         run: npm run build
 
+  # Builds the image Render deploys and reads text from an image inside it, at
+  # Render's 512 MB. The other jobs have no Tesseract, so nothing else exercises
+  # OCR against the Tesseract and Leptonica the image ships. Tess4J 5.23 passed
+  # every other check here and still turned OCR off in production, because it
+  # needs a newer Leptonica than Ubuntu has.
+  docker:
+    name: Docker image (OCR)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The build stage downloads dependencies from Maven Central, which
+      # intermittently refuses GitHub's runners, so it is retried.
+      - name: Build image
+        working-directory: backend
+        run: |
+          for attempt in 1 2 3; do
+            docker build -t promptscanner . && exit 0
+            echo "Image build failed (attempt $attempt of 3); retrying"
+            sleep $((attempt * 20))
+          done
+          exit 1
+
+      - name: Start container
+        run: |
+          docker run -d --name promptscanner --memory 512m -p 8080:8080 \
+            -e TRUSTED_PROXY_COUNT=0 promptscanner
+          for i in $(seq 120); do
+            curl -sf http://localhost:8080/api/rules > /dev/null && exit 0
+            sleep 1
+          done
+          echo "Container did not start"; exit 1
+
+      # The payload in this invoice exists only as pixels, so only OCR can find it
+      - name: Read text from an image
+        run: |
+          curl -sf -o scan.json -F "file=@benchmark/corpus/image_ocr_payload.pdf;type=application/pdf" \
+            http://localhost:8080/api/scan
+          python3 - <<'PY'
+          import json
+          r = json.load(open('scan.json'))
+          flags = (r.get('heuristicResult') or {}).get('flags') or []
+          assert not any('OCR' in l for l in r.get('limitations') or []), r['limitations']
+          assert r['verdict']['state'] == 'injection', r['verdict']
+          assert any(f.get('location', '').startswith('Image') for f in flags), flags
+          print('OCR read the payload:', flags[0]['quote'])
+          PY
+          if docker logs promptscanner 2>&1 | grep "OCR is unavailable"; then exit 1; fi
+
+      - name: Container log
+        if: failure()
+        run: docker logs promptscanner
+
   # Starts the real backend and scans the benchmark PDFs, failing if detection
   # drops or false positives rise against benchmark/baselines.json. Unit tests
   # cannot see this: a rule or colour-check change can pass every one of them
