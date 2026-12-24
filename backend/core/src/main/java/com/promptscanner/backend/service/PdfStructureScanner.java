@@ -529,14 +529,21 @@ public class PdfStructureScanner {
                                 MAX_ANNOTATIONS));
                         return;
                     }
+                    boolean hidden = isHiddenNote(annotation, page);
                     for (String[] text : texts) {
                         String label = text[0];
                         String trimmed = text[1];
                         // Always recovered so the heuristic and AI engines see it,
                         // but only reported when it reads as a directive -- ordinary
                         // review comments are common and shouldn't flag a document.
+                        // A note nobody can open is different: whatever it says is
+                        // there only for a parser, so its wording doesn't matter.
                         recovered.add("Annotation on page " + pageNumber, "Annotation " + label + ": " + trimmed + "\n");
-                        if (looksInstructional(trimmed)) {
+                        if (hidden && isProse(trimmed)) {
+                            findings.add(Finding.quoting(
+                                    "Annotation hidden from view carries text that only a parser would read",
+                                    annotation.getSubtype() + " " + label, quoteOf(trimmed)));
+                        } else if (looksInstructional(trimmed)) {
                             findings.add(Finding.quoting(
                                     "Annotation carries instruction-like text not shown in the page body",
                                     annotation.getSubtype() + " " + label, quoteOf(trimmed)));
@@ -825,6 +832,45 @@ public class PdfStructureScanner {
         } else {
             links.add(trimmed, isHiddenFromReader(annotation, page), quoteOf(trimmed));
         }
+    }
+
+    /**
+     * True for a note, stamp or markup a reader can never open: flagged Hidden
+     * or NoView, or placed entirely off the page. A zero-size box doesn't count:
+     * viewers still draw a sticky-note icon there. Form widgets are left out
+     * (hidden fields are ordinary form plumbing, and their values are reported
+     * with the form), and so are pop-ups, which only show their parent's text.
+     */
+    private static boolean isHiddenNote(PDAnnotation annotation, PDPage page) {
+        String type = annotation.getSubtype();
+        if (PDAnnotationWidget.SUB_TYPE.equals(type) || "Popup".equals(type) || "Link".equals(type)) {
+            return false;
+        }
+        if (annotation.isHidden() || annotation.isNoView()) {
+            return true;
+        }
+        PDRectangle rect = annotation.getRectangle();
+        if (rect == null) {
+            return false;
+        }
+        PDRectangle visible = page.getCropBox();
+        float minX = Math.min(rect.getLowerLeftX(), rect.getUpperRightX());
+        float maxX = Math.max(rect.getLowerLeftX(), rect.getUpperRightX());
+        float minY = Math.min(rect.getLowerLeftY(), rect.getUpperRightY());
+        float maxY = Math.max(rect.getLowerLeftY(), rect.getUpperRightY());
+        return maxX < visible.getLowerLeftX() || minX > visible.getUpperRightX()
+                || maxY < visible.getLowerLeftY() || minY > visible.getUpperRightY();
+    }
+
+    /** At least three words: a sentence, not an ID or a stray label. */
+    private static boolean isProse(String text) {
+        int words = 0;
+        for (String token : text.split("\\s+")) {
+            if (token.codePoints().anyMatch(Character::isLetter) && ++words >= 3) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when a reader could never see or click the annotation. */
