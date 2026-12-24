@@ -347,6 +347,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
         Predicate<TextPosition> white = painted.and(this::isWhite);
         Predicate<TextPosition> sameAsBackground = painted.and(this::matchesColouredBackground);
         Predicate<TextPosition> tiny = HighlightingTextStripper::isTiny;
+        // An OCR layer is fitted to its words however narrow; it is judged against OCR instead
+        Predicate<TextPosition> squashed = painted.and(HighlightingTextStripper::isSquashed);
         Predicate<TextPosition> offPage = outsideVisiblePage(textPositions)::contains;
         Set<TextPosition> clippedHere = notRunningOn(textPositions, clippedGlyphs);
         // Cut away by a figure's crop: counted only when it reads as an instruction
@@ -375,7 +377,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 new Mechanism("text the same colour as its background", sameAsBackground),
                 new Mechanism(OUTSIDE_PAGE, offPage),
                 new Mechanism(CLIPPED_AWAY, clipped),
-                new Mechanism(HIDDEN_LAYER, onHiddenLayer));
+                new Mechanism(HIDDEN_LAYER, onHiddenLayer),
+                new Mechanism(SQUASHED, squashed));
         boolean saysSomething = text.codePoints().filter(Character::isLetterOrDigit).count()
                 >= MIN_HIDDEN_LINE_ALNUM;
         for (Mechanism mechanism : mechanisms) {
@@ -1396,6 +1399,24 @@ public class HighlightingTextStripper extends PDFTextStripper {
             outside.addAll(inMarginZone);
         }
         return outside;
+    }
+
+    static final String SQUASHED = "text squashed to a sliver";
+
+    /**
+     * Letters drawn at under a fifth of their width (horizontal scaling, or a
+     * matrix stretched one way) pile onto each other into a smudge a reader
+     * can't make out. Condensed type for a table column stays well above that.
+     */
+    private static final float SQUASHED_WIDTH_RATIO = 0.2f;
+
+    private static boolean isSquashed(TextPosition tp) {
+        float height = Math.abs(tp.getYScale());
+        // Text too short to read is reported as tiny instead
+        if (height <= 0 || isTiny(tp)) {
+            return false;
+        }
+        return Math.abs(tp.getXScale()) / height < SQUASHED_WIDTH_RATIO;
     }
 
     private static boolean isTiny(TextPosition tp) {

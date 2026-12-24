@@ -993,4 +993,62 @@ class HighlightingTextStripperTest {
             assertFlaggedAsLayer(findingsFor(doc));
         }
     }
+
+    // ----- text squashed to a sliver -----
+
+    private static final String SQUASHED = "squashed";
+
+    private static void assertFlaggedAsSquashed(List<Finding> findings) {
+        assertEquals(1, findings.size(), findings.toString());
+        assertTrue(findings.get(0).description().contains(SQUASHED), findings.get(0).description());
+    }
+
+    @Test
+    void flagsTextSquashedByHorizontalScaling() throws IOException {
+        // Tz 1: every letter drawn on top of the last, a dark smudge to a reader
+        try (PDDocument doc = documentWithContent("q BT /F1 12 Tf 1 Tz 50 650 Td (" + REWORDED + ") Tj ET Q\n"
+                + text(50, 700, "Total due"))) {
+            assertFlaggedAsSquashed(findingsFor(doc));
+        }
+    }
+
+    @Test
+    void flagsTextSquashedByThePageMatrix() throws IOException {
+        try (PDDocument doc = documentWithContent("q 0.02 0 0 1 50 650 cm\n" + text(0, 0, REWORDED) + "Q\n")) {
+            assertFlaggedAsSquashed(findingsFor(doc));
+        }
+    }
+
+    @Test
+    void flagsASquashedRunAtTheEndOfAVisibleLine() throws IOException {
+        try (PDDocument doc = documentWithContent("BT /F1 12 Tf 50 650 Td (Quarterly supplier review) Tj"
+                + " 1 Tz ( " + REWORDED + ") Tj ET\n")) {
+            List<Finding> findings = findingsFor(doc);
+            assertFlaggedAsSquashed(findings);
+            assertFalse(findings.get(0).quote().contains("Quarterly"), findings.get(0).quote());
+        }
+    }
+
+    @Test
+    void doesNotFlagCondensedText() throws IOException {
+        // Narrowed to fit a table column, still readable
+        try (PDDocument doc = documentWithContent("BT /F1 12 Tf 60 Tz 50 650 Td (" + REWORDED + ") Tj ET\n")) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void doesNotFlagRotatedText() throws IOException {
+        try (PDDocument doc = documentWithContent("BT /F1 12 Tf 0 1 -1 0 300 300 Tm (" + REWORDED + ") Tj ET\n")) {
+            assertTrue(findingsFor(doc).isEmpty());
+        }
+    }
+
+    @Test
+    void doesNotCallAnOcrLayerSquashed() throws IOException {
+        // Scanners fit each invisible OCR word to the word in the image, however narrow
+        try (PDDocument doc = documentWithContent("BT 3 Tr /F1 12 Tf 5 Tz 50 650 Td (" + REWORDED + ") Tj ET\n")) {
+            assertTrue(findingsFor(doc).stream().noneMatch(f -> f.description().contains(SQUASHED)));
+        }
+    }
 }
