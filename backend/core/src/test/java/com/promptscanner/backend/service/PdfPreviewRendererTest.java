@@ -120,12 +120,20 @@ class PdfPreviewRendererTest {
     }
 
     @Test
-    void skipsAPageWhoseGeometryAdmitsNoUsableDpi() throws IOException {
+    void keepsAPageOfAbsurdSizeWithinThePixelBudget() throws IOException {
+        // PDFBox caps a declared coordinate at Integer.MAX_VALUE (since 3.0.8), so
+        // this page is no longer an overflow: it renders at a minute DPI instead.
+        // Skipped or rendered, it must never produce more than the budget allows.
         try (PDDocument doc = documentOf(1, new PDRectangle(Float.MAX_VALUE, Float.MAX_VALUE))) {
             PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of());
 
-            assertTrue(previews.imagesBase64().isEmpty());
-            assertTrue(previews.pageNumbers().isEmpty());
+            assertEquals(previews.imagesBase64().size(), previews.pageNumbers().size());
+            for (String image : previews.imagesBase64()) {
+                java.awt.image.BufferedImage decoded = javax.imageio.ImageIO.read(
+                        new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
+                assertTrue((long) decoded.getWidth() * decoded.getHeight() <= 4_000_000L,
+                        decoded.getWidth() + "x" + decoded.getHeight());
+            }
         }
     }
 }

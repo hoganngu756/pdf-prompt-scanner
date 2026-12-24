@@ -38,6 +38,14 @@
 			<groupId>net.sourceforge.tess4j</groupId>
 			<artifactId>tess4j</artifactId>
 			<version>${tess4j.version}</version>
+			<exclusions>
+				<!-- Only for OCR of PDF files, and this passes Tesseract rendered
+				     images instead. It brings in pdfbox-debugger, a Swing GUI. -->
+				<exclusion>
+					<groupId>org.apache.pdfbox</groupId>
+					<artifactId>pdfbox-tools</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 
 		<dependency>
