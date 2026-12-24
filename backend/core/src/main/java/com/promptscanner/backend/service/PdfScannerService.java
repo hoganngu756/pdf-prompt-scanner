@@ -286,14 +286,14 @@ public class PdfScannerService {
                         || compared.rough().contains(line) || compared.unchecked().contains(line));
                 if (!compared.rough().isEmpty()) {
                     int n = compared.rough().size();
-                    limitations.add(String.format("%,d %s of invisible text only roughly matched what the page "
+                    limitations.add(String.format("%,d %s of invisible or covered text only roughly matched what the page "
                             + "shows, as a scanned page's text layer often does, so %s could not be ruled out "
                             + "as hidden text.", n, n == 1 ? "line" : "lines", n == 1 ? "it" : "they"));
                 }
                 if (!compared.unchecked().isEmpty()) {
                     limitsReached = true;
                     int n = compared.unchecked().size();
-                    limitations.add(String.format("%,d %s of invisible text could not be compared with what the "
+                    limitations.add(String.format("%,d %s of invisible or covered text could not be compared with what the "
                             + "page shows within the scan's time and page limits, so %s could not be ruled out as hidden text. "
                             + "%s still checked by the other layers.", n, n == 1 ? "line" : "lines",
                             n == 1 ? "it" : "they", n == 1 ? "Its text was" : "Their text was"));

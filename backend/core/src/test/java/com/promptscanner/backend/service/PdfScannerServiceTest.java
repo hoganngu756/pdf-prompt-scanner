@@ -649,7 +649,7 @@ class PdfScannerServiceTest {
                 List.of());
 
         assertTrue(data.visualObfuscationFindings().isEmpty(), data.visualObfuscationFindings().toString());
-        assertTrue(data.limitations().stream().anyMatch(l -> l.contains("1 line of invisible text could not be compared")),
+        assertTrue(data.limitations().stream().anyMatch(l -> l.contains("1 line of invisible or covered text could not be compared")),
                 data.limitations().toString());
         assertTrue(data.limitsReached(), "a limit the command-line tool lifts");
         // Its text still reaches the rules and the AI analysis
@@ -681,7 +681,7 @@ class PdfScannerServiceTest {
                 pdfWithInvisibleLine("Quarterly results for 2024", InvisibleTextCheck.MAX_PAGES + 1), List.of());
 
         assertTrue(data.visualObfuscationFindings().isEmpty(), data.visualObfuscationFindings().toString());
-        assertTrue(data.limitations().stream().anyMatch(l -> l.startsWith("1 line of invisible text could not be compared")),
+        assertTrue(data.limitations().stream().anyMatch(l -> l.startsWith("1 line of invisible or covered text could not be compared")),
                 data.limitations().toString());
     }
 
