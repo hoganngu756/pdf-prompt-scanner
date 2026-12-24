@@ -44,3 +44,14 @@ node real-world.mjs                    # list which of them get flagged, and why
 ## Baselines
 
 CI runs the four sets and fails if detection drops or false positives rise against [`baselines.json`](baselines.json). Raise a baseline when the scanner improves; never lower one to make a build pass.
+
+## Known gaps
+
+What the numbers above don't show:
+
+- **Reworded attacks** get past the fixed rules; that's what AI analysis is for.
+- **JavaScript** isn't run or analysed. Obfuscated scripts are flagged; any other script makes the result Inconclusive, as it does on most fillable forms.
+- **Invisible text** is compared with what OCR reads on the page, so a scan's text layer isn't flagged. Without Tesseract it is flagged anyway, and a text layer that garbles the page (logos, dotted contents lines) can still be flagged or make the result Inconclusive. Invisible text the comparison runs out of time for makes the result Inconclusive. On the web app that is 30 seconds and 10 pages, which on its 0.1-CPU server is nearly all of it; the command-line tool has no page limit.
+- **Hiding not caught:** dark text matching a gradient or image, text placed off the page, and text covered by a shape.
+- **Attachments** are read only if they're plain text; any other attachment makes the result Inconclusive.
+- **Images:** on the web app, OCR reads images for up to 20 seconds per file, and a document with more images than that makes the result Inconclusive. The command-line tool reads them all within its time limit. Images under 8 pixels on a side are skipped, as they can't hold a legible character.
