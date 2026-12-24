@@ -16,9 +16,10 @@ import { readdirSync, readFileSync } from 'fs';
 
 const BASE = process.env.SCAN_URL ?? 'http://localhost:8080/api';
 const USE_LLM = process.argv.includes('--llm');
-// Gemini's free tier rate-limits aggressively; bursting produced 143 x 429 and
-// corrupted a whole run. Serialise and pace when the LLM layer is enabled.
-const CONCURRENCY = process.argv.includes('--llm') ? 1 : 4;
+// One at a time: the server refuses a second scan from an address whose first
+// is still running. Gemini's free tier also rate-limits aggressively (bursting
+// produced 143 x 429 and corrupted a whole run), so the LLM run is paced too.
+const CONCURRENCY = 1;
 const DELAY_MS = process.argv.includes('--llm') ? 4500 : 0;
 
 async function scan(path) {

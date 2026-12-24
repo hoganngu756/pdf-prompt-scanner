@@ -1,8 +1,10 @@
 package com.promptscanner.backend.controller;
 
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
 import com.promptscanner.backend.service.ScanLimitException;
 import com.promptscanner.backend.service.ScanOrchestrationService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Duration;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,6 +33,14 @@ public class ScanController {
     private final Semaphore scanSlots;
     private final Duration maxWait;
 
+    /**
+     * Addresses with a scan waiting for or holding a slot. One client sending
+     * scans in parallel could otherwise take every slot, and every place in
+     * line, and so lock everyone else out until the rate limit ran out. Bounded
+     * by the number of requests in flight, so it needs no eviction.
+     */
+    private final Set<String> clientsScanning = ConcurrentHashMap.newKeySet();
+
     public ScanController(ScanOrchestrationService scanOrchestrationService,
                           @Value("${app.scan.max-concurrent:2}") int maxConcurrent,
                           @Value("${app.scan.max-wait:30s}") Duration maxWait) {
@@ -44,7 +56,8 @@ public class ScanController {
     public ResponseEntity<ScanResponse> scanPdf(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "useLLM", defaultValue = "false") boolean useLLM,
-            @RequestParam(value = "useHeuristics", defaultValue = "true") boolean useHeuristics
+            @RequestParam(value = "useHeuristics", defaultValue = "true") boolean useHeuristics,
+            HttpServletRequest request
     ) throws InterruptedException {
         ScanResponse response = new ScanResponse();
 
@@ -62,8 +75,25 @@ public class ScanController {
             return ResponseEntity.badRequest().body(response);
         }
 
+        // Refused at once rather than queued, so one client can't fill the line either
+        String client = clientAddress(request);
+        if (!clientsScanning.add(client)) {
+            response.setError("You already have a scan in progress. Wait for it to finish, then try again.");
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, "10")
+                    .body(response);
+        }
+
         // Waiting is cheap: the upload is still on disk at this point.
-        if (!scanSlots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS)) {
+        boolean acquired = false;
+        try {
+            acquired = scanSlots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS);
+        } finally {
+            if (!acquired) {
+                clientsScanning.remove(client);
+            }
+        }
+        if (!acquired) {
             response.setError("The scanner is busy. Please try again in a moment.");
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .header(HttpHeaders.RETRY_AFTER, "10")
@@ -72,10 +102,12 @@ public class ScanController {
 
         // The slot protects memory, and the parsed document is gone once extraction
         // ends. Holding it through the AI call (up to a minute) would let a few slow
-        // answers block every other scan, so it is given back at that point.
+        // answers block every other scan, so it is given back at that point, and
+        // the client may start another scan from then on.
         AtomicBoolean slotHeld = new AtomicBoolean(true);
         Runnable releaseSlot = () -> {
             if (slotHeld.getAndSet(false)) {
+                clientsScanning.remove(client);
                 scanSlots.release();
             }
         };
@@ -95,5 +127,11 @@ public class ScanController {
         } finally {
             releaseSlot.run();
         }
+    }
+
+    /** The address the rate limiter resolved, behind any trusted proxies. */
+    private static String clientAddress(HttpServletRequest request) {
+        Object resolved = request.getAttribute(IpRateLimitingInterceptor.CLIENT_ADDRESS);
+        return resolved instanceof String address ? address : request.getRemoteAddr();
     }
 }

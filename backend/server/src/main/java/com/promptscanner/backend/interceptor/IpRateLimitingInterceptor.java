@@ -18,6 +18,12 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(IpRateLimitingInterceptor.class);
 
+    /**
+     * Request attribute holding the client's address as resolved here, so the
+     * scan endpoint limits each client by the same address the rate limit uses.
+     */
+    public static final String CLIENT_ADDRESS = IpRateLimitingInterceptor.class.getName() + ".clientAddress";
+
     /** Scans are expensive (render + OCR + LLM), so they get a tight budget. */
     @Value("${app.scan.rate-limit-rpm:10}")
     private int rateLimitRpm;
@@ -72,6 +78,7 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
         int limit = isScan ? rateLimitRpm : apiRateLimitRpm;
 
         String ip = getClientIp(request);
+        request.setAttribute(CLIENT_ADDRESS, ip);
         evictStaleBuckets();
         // Separate buckets so browsing can't consume the scan allowance, or vice versa
         String bucketKey = (isScan ? "scan|" : "api|") + ip;

@@ -1,10 +1,12 @@
 package com.promptscanner.backend.controller;
 
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
 import com.promptscanner.backend.service.ScanOrchestrationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.time.Duration;
@@ -36,7 +38,7 @@ class ScanControllerConcurrencyTest {
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller));
         assertTrue(started.await(5, TimeUnit.SECONDS));
 
-        var refused = controller.scanPdf(file, false, true);
+        var refused = controller.scanPdf(file, false, true, from("10.0.0.2"));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, refused.getStatusCode());
         assertNotNull(refused.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
 
@@ -75,7 +77,7 @@ class ScanControllerConcurrencyTest {
         });
         CompletableFuture<HttpStatus> third = CompletableFuture.supplyAsync(() -> scan(controller));
         assertTrue(started.await(5, TimeUnit.SECONDS));
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, scan(controller));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, scan(controller, "10.0.0.2"));
         hold.countDown();
         assertEquals(HttpStatus.OK, third.get(5, TimeUnit.SECONDS));
     }
@@ -91,9 +93,126 @@ class ScanControllerConcurrencyTest {
         assertEquals(HttpStatus.OK, scan(controller));
     }
 
+    // ----- one scan per address at a time -----
+
+    /** A scan that runs until the returned latch is counted down, signalling once it has started. */
+    private CountDownLatch holdScans(CountDownLatch started) throws Exception {
+        CountDownLatch finish = new CountDownLatch(1);
+        when(service.orchestrateScan(any(), any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> {
+            started.countDown();
+            assertTrue(finish.await(5, TimeUnit.SECONDS));
+            return new ScanResponse();
+        });
+        return finish;
+    }
+
+    @Test
+    void refusesASecondScanFromAnAddressWhoseFirstIsRunning() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = holdScans(started);
+        // Room for two at once, so only the per-address rule can refuse it
+        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5));
+
+        CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+
+        var refused = controller.scanPdf(file, false, true, from("10.0.0.1"));
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, refused.getStatusCode());
+        assertNotNull(refused.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
+        assertTrue(refused.getBody().getError().contains("already have a scan"), refused.getBody().getError());
+
+        finish.countDown();
+        assertEquals(HttpStatus.OK, first.get(5, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.OK, scan(controller, "10.0.0.1"));
+    }
+
+    @Test
+    void letsAnotherAddressScanMeanwhile() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = holdScans(started);
+        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5));
+
+        CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        CompletableFuture<HttpStatus> second = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.2"));
+
+        finish.countDown();
+        assertEquals(HttpStatus.OK, first.get(5, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.OK, second.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void doesNotLetAnAddressQueueForASlotWhileItHoldsOne() throws Exception {
+        // One address can't take every waiting place in line either
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = holdScans(started);
+        ScanController controller = new ScanController(service, 1, Duration.ofSeconds(5));
+
+        CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        long before = System.nanoTime();
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, scan(controller, "10.0.0.1"));
+        assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(2), "refused at once, not after waiting");
+
+        finish.countDown();
+        assertEquals(HttpStatus.OK, first.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void freesTheAddressOnceTheAiCallIsAllThatRemains() throws Exception {
+        CountDownLatch waitingOnAi = new CountDownLatch(1);
+        CountDownLatch answer = new CountDownLatch(1);
+        when(service.orchestrateScan(any(), any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> {
+            call.<Runnable>getArgument(4).run();
+            waitingOnAi.countDown();
+            assertTrue(answer.await(5, TimeUnit.SECONDS));
+            return new ScanResponse();
+        }).thenReturn(new ScanResponse());
+        ScanController controller = new ScanController(service, 2, Duration.ZERO);
+
+        CompletableFuture<HttpStatus> slow = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
+        assertTrue(waitingOnAi.await(5, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.OK, scan(controller, "10.0.0.1"));
+
+        answer.countDown();
+        assertEquals(HttpStatus.OK, slow.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void freesTheAddressWhenAScanFailsOrFindsTheServerBusy() throws Exception {
+        when(service.orchestrateScan(any(), any(), anyBoolean(), anyBoolean(), any()))
+                .thenThrow(new IllegalArgumentException("bad file"))
+                .thenReturn(new ScanResponse());
+        ScanController controller = new ScanController(service, 1, Duration.ZERO);
+
+        assertEquals(HttpStatus.BAD_REQUEST, scan(controller, "10.0.0.1"));
+        assertEquals(HttpStatus.OK, scan(controller, "10.0.0.1"));
+
+        // Busy: the only slot is taken by another address
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = holdScans(started);
+        CompletableFuture<HttpStatus> other = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.2"));
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, scan(controller, "10.0.0.1"));
+        finish.countDown();
+        assertEquals(HttpStatus.OK, other.get(5, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.OK, scan(controller, "10.0.0.1"));
+    }
+
+    /** A request as the rate limiter leaves it, with the client's address resolved. */
+    private static MockHttpServletRequest from(String address) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/scan");
+        request.setAttribute(IpRateLimitingInterceptor.CLIENT_ADDRESS, address);
+        return request;
+    }
+
     private HttpStatus scan(ScanController controller) {
+        return scan(controller, "10.0.0.9");
+    }
+
+    private HttpStatus scan(ScanController controller, String address) {
         try {
-            return (HttpStatus) controller.scanPdf(file, false, true).getStatusCode();
+            return (HttpStatus) controller.scanPdf(file, false, true, from(address)).getStatusCode();
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
