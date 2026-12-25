@@ -34,6 +34,12 @@ public class ScanController {
      */
     private final Semaphore scanSlots;
     private final Duration maxWait;
+    /**
+     * Places in line for a slot. Each one holds a server thread and an upload on
+     * disk while it waits, so a burst from many addresses is turned away once
+     * the line is full rather than taking every thread the server has.
+     */
+    private final Semaphore waitingPlaces;
 
     /**
      * Addresses with a scan waiting for or holding a slot. One client sending
@@ -58,13 +64,18 @@ public class ScanController {
     public ScanController(ScanOrchestrationService scanOrchestrationService,
                           @Value("${app.scan.max-concurrent:2}") int maxConcurrent,
                           @Value("${app.scan.max-wait:30s}") Duration maxWait,
+                          @Value("${app.scan.max-waiting:10}") int maxWaiting,
                           @Value("${app.ai.per-client-daily-limit:0}") int aiPerClientDailyLimit) {
         if (maxConcurrent < 1) {
             throw new IllegalArgumentException("app.scan.max-concurrent must be at least 1");
         }
+        if (maxWaiting < 0) {
+            throw new IllegalArgumentException("app.scan.max-waiting must not be negative");
+        }
         this.scanOrchestrationService = scanOrchestrationService;
         this.scanSlots = new Semaphore(maxConcurrent, true);
         this.maxWait = maxWait;
+        this.waitingPlaces = new Semaphore(maxWaiting);
         this.aiPerClient = new DailyAllowance(aiPerClientDailyLimit, MAX_AI_CLIENTS, java.time.Clock.systemUTC());
     }
 
@@ -87,7 +98,7 @@ public class ScanController {
         // Waiting is cheap: the upload is still on disk at this point.
         boolean acquired = false;
         try {
-            acquired = scanSlots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS);
+            acquired = acquireSlot();
         } finally {
             if (!acquired) {
                 clientsScanning.remove(client);
@@ -114,6 +125,22 @@ public class ScanController {
                     useLLM, useHeuristics, releaseSlot, () -> aiPerClient.tryTake(client)));
         } finally {
             releaseSlot.run();
+        }
+    }
+
+    /** Takes a scan slot, waiting in line for one if there is a place; false if not. */
+    private boolean acquireSlot() throws InterruptedException {
+        // With a time, even zero, so that it does not jump ahead of those in line
+        if (scanSlots.tryAcquire(0, TimeUnit.MILLISECONDS)) {
+            return true;
+        }
+        if (!waitingPlaces.tryAcquire()) {
+            return false;
+        }
+        try {
+            return scanSlots.tryAcquire(maxWait.toMillis(), TimeUnit.MILLISECONDS);
+        } finally {
+            waitingPlaces.release();
         }
     }
 

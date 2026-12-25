@@ -22,6 +22,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 import java.util.function.BooleanSupplier;
 
 @Service
@@ -71,6 +72,22 @@ public class LlmScannerService {
         dailyAllowance = allowance;
     }
 
+    /**
+     * Gemini calls that may be running at once. A scan gives its slot back before
+     * this layer runs, so nothing else bounds them, and each holds a server thread
+     * and the finished previews until Gemini answers, up to a minute when it is slow.
+     */
+    private Semaphore callSlots = new Semaphore(DEFAULT_MAX_CONCURRENT);
+    private static final int DEFAULT_MAX_CONCURRENT = 4;
+
+    @Value("${app.ai.max-concurrent:" + DEFAULT_MAX_CONCURRENT + "}")
+    void setMaxConcurrent(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("app.ai.max-concurrent must be at least 1");
+        }
+        callSlots = new Semaphore(limit);
+    }
+
     public LlmScannerService(RestTemplate restTemplate, ObjectMapper objectMapper) {
         this.restTemplate = restTemplate;
         this.objectMapper = objectMapper;
@@ -84,6 +101,8 @@ public class LlmScannerService {
     static final String UNREACHABLE = "The AI analysis service could not be reached" + DID_NOT_RUN;
     static final String BUSY =
             "The AI analysis service is busy or over its usage limit" + DID_NOT_RUN + " Try again later.";
+    static final String TOO_MANY_RUNNING =
+            "Too many AI analyses are running on this server right now" + DID_NOT_RUN + " Try again in a moment.";
     static final String REFUSED = "The AI analysis service refused this server's request" + DID_NOT_RUN;
     static final String FAILED = "The AI analysis service had an error" + DID_NOT_RUN;
     static final String UNREADABLE =
@@ -113,6 +132,21 @@ public class LlmScannerService {
                     "AI analysis is not configured: no Gemini API key is set on the server.");
         }
 
+        // Not waited for: a scan in line would hold what the cap is there to limit.
+        // Taken before the allowances, so being turned away costs nothing.
+        Semaphore slots = callSlots;
+        if (!slots.tryAcquire()) {
+            log.warn("Every AI analysis slot is taken; skipping the AI layer.");
+            return ScanResponse.LlmResult.unavailable(TOO_MANY_RUNNING);
+        }
+        try {
+            return callWithinAllowance(text, clientAllowance);
+        } finally {
+            slots.release();
+        }
+    }
+
+    private ScanResponse.LlmResult callWithinAllowance(String text, BooleanSupplier clientAllowance) {
         // The caller's before the server's: a client with none left must not be
         // able to use up everyone else's. Both renew at the same time.
         if (!clientAllowance.getAsBoolean()) {

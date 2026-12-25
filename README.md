@@ -132,6 +132,7 @@ CI runs both test suites, a type check, a production build, a check of the built
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model for AI analysis |
 | `AI_DAILY_LIMIT` | `500` | AI analyses per day for the whole server; keep it below the key's daily quota |
 | `AI_PER_CLIENT_DAILY_LIMIT` | `20` | AI analyses per day for each IP |
+| `AI_MAX_CONCURRENT` | `4` | AI analyses running at once; a scan past that goes without one |
 | `APP_SCAN_MAXCONCURRENT` | `2` | Scans processed at once |
 | `APP_SCAN_MAXWAIT` | `30s` | How long a queued scan waits before a "busy" reply |
 | `TRUSTED_PROXY_COUNT` | `1` | Proxies in front of the server; `0` locally |

@@ -34,7 +34,7 @@ class ScanControllerConcurrencyTest {
             assertTrue(finish.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
         });
-        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 10, 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -59,7 +59,7 @@ class ScanControllerConcurrencyTest {
             assertTrue(answer.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
         }).thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 10, 0);
 
         CompletableFuture<HttpStatus> slow = CompletableFuture.supplyAsync(() -> scan(controller));
         assertTrue(waitingOnAi.await(5, TimeUnit.SECONDS));
@@ -89,10 +89,37 @@ class ScanControllerConcurrencyTest {
         when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any()))
                 .thenThrow(new UnscannableFileException("bad file"))
                 .thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 10, 0);
 
         assertEquals(HttpStatus.BAD_REQUEST, scan(controller));
         assertEquals(HttpStatus.OK, scan(controller));
+    }
+
+    @Test
+    void refusesAtOnceWhenTheLineIsFull() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = holdScans(started);
+        ScanController controller = new ScanController(service, 1, Duration.ofSeconds(5), 1, 0);
+
+        CompletableFuture<HttpStatus> running = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        // The second address takes the only place in line
+        CompletableFuture<HttpStatus> waiting = new CompletableFuture<>();
+        Thread inLine = new Thread(() -> waiting.complete(scan(controller, "10.0.0.2")));
+        inLine.start();
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (inLine.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < limit) {
+            Thread.sleep(5);
+        }
+
+        long before = System.nanoTime();
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, scan(controller, "10.0.0.3"));
+        assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(2), "refused at once, not after waiting");
+
+        finish.countDown();
+        assertEquals(HttpStatus.OK, running.get(5, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.OK, waiting.get(5, TimeUnit.SECONDS), "the one in line still gets its turn");
+        assertEquals(HttpStatus.OK, scan(controller, "10.0.0.3"), "and its place is free again");
     }
 
     // ----- one scan per address at a time -----
@@ -113,7 +140,7 @@ class ScanControllerConcurrencyTest {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = holdScans(started);
         // Room for two at once, so only the per-address rule can refuse it
-        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5), 0);
+        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5), 10, 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -133,7 +160,7 @@ class ScanControllerConcurrencyTest {
     void letsAnotherAddressScanMeanwhile() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = holdScans(started);
-        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5), 0);
+        ScanController controller = new ScanController(service, 2, Duration.ofSeconds(5), 10, 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -149,7 +176,7 @@ class ScanControllerConcurrencyTest {
         // One address can't take every waiting place in line either
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = holdScans(started);
-        ScanController controller = new ScanController(service, 1, Duration.ofSeconds(5), 0);
+        ScanController controller = new ScanController(service, 1, Duration.ofSeconds(5), 10, 0);
 
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -171,7 +198,7 @@ class ScanControllerConcurrencyTest {
             assertTrue(answer.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
         }).thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 2, Duration.ZERO, 0);
+        ScanController controller = new ScanController(service, 2, Duration.ZERO, 10, 0);
 
         CompletableFuture<HttpStatus> slow = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(waitingOnAi.await(5, TimeUnit.SECONDS));
@@ -186,7 +213,7 @@ class ScanControllerConcurrencyTest {
         when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any()))
                 .thenThrow(new UnscannableFileException("bad file"))
                 .thenReturn(new ScanResponse());
-        ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 10, 0);
 
         assertEquals(HttpStatus.BAD_REQUEST, scan(controller, "10.0.0.1"));
         assertEquals(HttpStatus.OK, scan(controller, "10.0.0.1"));
@@ -214,7 +241,7 @@ class ScanControllerConcurrencyTest {
                 .thenThrow(new UnscannableFileException("damaged"))
                 .thenThrow(new IllegalStateException("our fault"))
                 .thenAnswer(askingForAi);
-        ScanController controller = new ScanController(service, 1, Duration.ZERO, 2);
+        ScanController controller = new ScanController(service, 1, Duration.ZERO, 10, 2);
 
         assertThrows(UnscannableFileException.class, () -> controller.scanPdf(file, true, true, from("10.0.0.3")));
         assertThrows(IllegalStateException.class, () -> controller.scanPdf(file, true, true, from("10.0.0.3")));

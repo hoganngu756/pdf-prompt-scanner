@@ -134,6 +134,31 @@ class LlmScannerServiceTest {
         assertTrue(result.isSafe(), "an unreachable layer must not be reported as a detection");
     }
 
+    @Test
+    void goesWithoutTheAiWhenEveryCallSlotIsTaken() throws Exception {
+        service.setMaxConcurrent(1);
+        java.util.concurrent.CountDownLatch calling = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch answer = new java.util.concurrent.CountDownLatch(1);
+        server.expect(requestTo(ENDPOINT)).andRespond(request -> {
+            calling.countDown();
+            assertDoesNotThrow(() -> answer.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            return withSuccess(geminiReply("SAFE", "fine"), MediaType.APPLICATION_JSON).createResponse(request);
+        });
+        var slow = java.util.concurrent.CompletableFuture.supplyAsync(() -> service.scan("first", () -> true));
+        assertTrue(calling.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        ScanResponse.LlmResult turnedAway = service.scan("second",
+                () -> fail("being turned away must not cost the caller an analysis"));
+        assertFalse(turnedAway.isAvailable());
+        assertEquals(LlmScannerService.TOO_MANY_RUNNING, turnedAway.getAnalysis());
+
+        answer.countDown();
+        assertTrue(slow.get(5, java.util.concurrent.TimeUnit.SECONDS).isAvailable());
+        // The slot comes back after an answer and after a failure alike
+        assertEquals(LlmScannerService.FAILED, scanAnswered(withServerError()).getAnalysis());
+        assertTrue(scanAnswered(withSuccess(geminiReply("SAFE", "fine"), MediaType.APPLICATION_JSON)).isAvailable());
+    }
+
     /** A reply that holds no answer is neither an outage nor a detection. */
     @Test
     void aReplyThatCannotBeReadIsReportedAsThat() {
