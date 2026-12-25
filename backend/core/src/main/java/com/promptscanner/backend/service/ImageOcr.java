@@ -157,7 +157,7 @@ final class ImageOcr {
                 }
                 if (oversized > 0) {
                     limitations.add(String.format(
-                            "%,d of %,d images were too large to read (over %,d megapixels), so any text inside them "
+                            "%,d of %,d images were too large (over %,d megapixels) or too complex to read, so any text inside them "
                                     + "was not examined.",
                             oversized, total, ImageBudget.MAX_IMAGE_PIXELS / 1_000_000));
                 }

@@ -88,6 +88,13 @@ public class PdfScannerService {
             refuseIfTooLong(document);
             ScanTime time = ScanTime.start(settings.scan());
             ScanGaps gaps = new ScanGaps();
+            // Before anything needs a colour, which every check below may
+            int removed = ColourFormulas.removeCostly(document, time::isOver);
+            if (removed > 0) {
+                log.warn("Took {} colour formulas out of use: too costly to work out.", removed);
+                gaps.add("Some colours are defined by formulas too complex to work out, so text hidden by its "
+                        + "colour may have been missed.");
+            }
             StringBuilder text = new StringBuilder();
             List<TextSection> sections = new ArrayList<>();
 

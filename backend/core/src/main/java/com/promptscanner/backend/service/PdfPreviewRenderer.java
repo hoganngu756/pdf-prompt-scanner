@@ -2,10 +2,19 @@ package com.promptscanner.backend.service;
 
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.cos.COSBase;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSObject;
+import org.apache.pdfbox.pdmodel.DefaultResourceCache;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.color.PDColor;
+import org.apache.pdfbox.pdmodel.graphics.color.PDPattern;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
+import org.apache.pdfbox.pdmodel.graphics.pattern.PDShadingPattern;
+import org.apache.pdfbox.pdmodel.graphics.shading.PDShading;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.rendering.PageDrawer;
 import org.apache.pdfbox.rendering.PageDrawerParameters;
@@ -15,6 +24,7 @@ import org.springframework.stereotype.Service;
 
 import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
+import java.awt.Paint;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -248,6 +258,8 @@ public class PdfPreviewRenderer {
         @Override
         protected PageDrawer createPageDrawer(PageDrawerParameters parameters) throws IOException {
             return new PageDrawer(parameters) {
+                private PDResources shadingToFill;
+
                 @Override
                 public void drawPage(Graphics2D g, PDRectangle pageSize) throws IOException {
                     // As PageDrawer goes on to do itself
@@ -285,6 +297,46 @@ public class PdfPreviewRenderer {
                 }
 
                 @Override
+                public void shadingFill(COSName shadingName) throws IOException {
+                    PDShading shading = super.getResources().getShading(shadingName);
+                    if (shading != null) {
+                        TimedColorSpace.limit(shading, budget);
+                        shadingToFill = holding(shading, shadingName);
+                    }
+                    try {
+                        super.shadingFill(shadingName);
+                    } finally {
+                        shadingToFill = null;
+                    }
+                }
+
+                /**
+                 * PageDrawer looks the shading up again as it starts to fill, and may
+                 * get a new one without the time limit, so it is handed this one. Only
+                 * then: a soft mask it goes on to draw has resources of its own.
+                 */
+                @Override
+                public PDResources getResources() {
+                    PDResources resources = shadingToFill == null ? super.getResources() : shadingToFill;
+                    shadingToFill = null;
+                    return resources;
+                }
+
+                @Override
+                protected Paint getPaint(PDColor color) throws IOException {
+                    // As PageDrawer does itself, but for the time limit
+                    if (color.getColorSpace() instanceof PDPattern patterns
+                            && patterns.getPattern(color) instanceof PDShadingPattern pattern
+                            && pattern.getShading() != null) {
+                        PDShading shading = pattern.getShading();
+                        TimedColorSpace.limit(shading, budget);
+                        return shading.toPaint(org.apache.pdfbox.util.Matrix.concatenate(
+                                getInitialMatrix(), pattern.getMatrix()));
+                    }
+                    return super.getPaint(color);
+                }
+
+                @Override
                 public void drawImage(PDImage image) throws IOException {
                     if (ImageBudget.exceeds(image)) {
                         log.warn("Leaving a {}x{} image out of the preview: over the pixel budget.",
@@ -294,6 +346,18 @@ public class PdfPreviewRenderer {
                     super.drawImage(image);
                 }
             };
+        }
+
+        /** Resources with nothing in them but this shading. */
+        private static PDResources holding(PDShading shading, COSName name) {
+            COSObject reference = new COSObject(shading.getCOSObject());
+            COSDictionary shadings = new COSDictionary();
+            shadings.setItem(name, reference);
+            COSDictionary resources = new COSDictionary();
+            resources.setItem(COSName.SHADING, shadings);
+            DefaultResourceCache cache = new DefaultResourceCache();
+            cache.put(reference, shading);
+            return new PDResources(resources, cache);
         }
     }
 }

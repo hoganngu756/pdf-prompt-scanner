@@ -38,6 +38,9 @@ final class OperatorBudget {
     /** Glyphs between looks at the clock. */
     private static final int GLYPHS_PER_CHECK = 256;
 
+    /** Colours of a shading between looks at the clock. */
+    private static final int COLOURS_PER_CHECK = 64;
+
     private final int maxOperatorsPerPage;
     private final long timeLimitNanos;
     private final LongSupplier clock;
@@ -45,6 +48,7 @@ final class OperatorBudget {
     private long startedAt;
     private int operators;
     private int glyphs;
+    private int colours;
 
     /** The clock starts now. */
     OperatorBudget(Duration timeLimit) {
@@ -87,6 +91,13 @@ final class OperatorBudget {
      */
     void chargeGlyph() {
         if (++glyphs % GLYPHS_PER_CHECK == 0 && isOutOfTime()) {
+            throw new Exceeded();
+        }
+    }
+
+    /** Accounts for one colour of a shading, as one operator can paint a page full of them. */
+    void chargeColour() {
+        if (++colours % COLOURS_PER_CHECK == 0 && isOutOfTime()) {
             throw new Exceeded();
         }
     }
