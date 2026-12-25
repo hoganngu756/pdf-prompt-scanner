@@ -247,7 +247,7 @@ public class PdfScannerService {
                         stripper.getIncompletePages(), stripper.getIncompletePages() == 1 ? "page" : "pages"));
             }
             if (stripper.hasLightTextOnUnknownBackground()) {
-                limitations.add("Light text over a gradient, pattern or image background was not checked "
+                limitations.add("Light text over a gradient, pattern, image or very detailed drawing was not checked "
                         + "for hiding: its background colour could not be worked out.");
             }
             // Text with a shape or image painted over it: drawn to see whether

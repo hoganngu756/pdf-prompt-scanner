@@ -515,6 +515,122 @@ class PdfScannerServiceTest {
         assertTrue(coveredFindings(pdfWithCoveredLine(PAYLOAD, frame)).isEmpty());
     }
 
+    /** Small squares below the text, each its own fill or all in one path. */
+    private static void specks(PDPageContentStream cs, int count, boolean onePath) throws IOException {
+        cs.setNonStrokingColor(0.8f);
+        for (int i = 0; i < count; i++) {
+            cs.addRect(50 + (i % 100) * 5, 100 + (i / 100) * 5, 3, 3);
+            if (!onePath) {
+                cs.fill();
+            }
+        }
+        if (onePath) {
+            cs.fill();
+        }
+    }
+
+    @Test
+    void manyShapesDoNotKeepACoverFromBeingSeen() throws IOException {
+        for (boolean specksLast : new boolean[] {false, true}) {
+            Cover cover = (doc, cs) -> {
+                if (!specksLast) {
+                    specks(cs, 3_000, false);
+                }
+                box(1f).draw(doc, cs);
+                if (specksLast) {
+                    specks(cs, 3_000, false);
+                }
+            };
+            assertEquals(1, coveredFindings(pdfWithCoveredLine(PAYLOAD, cover)).size(), "specks last: " + specksLast);
+        }
+        assertTrue(coveredFindings(pdfWithCoveredLine(PAYLOAD, (doc, cs) -> specks(cs, 3_000, false))).isEmpty());
+    }
+
+    @Test
+    void aCoverInAVeryLongPathIsSeen() throws IOException {
+        Cover manyRectangles = (doc, cs) -> {
+            cs.setNonStrokingColor(1f);
+            for (int i = 0; i < 1_200; i++) {
+                cs.addRect(50 + (i % 100) * 5, 100 + (i / 100) * 5, 3, 3);
+            }
+            cs.addRect(60, 690, 400, 30);
+            cs.fill();
+        };
+        Cover manyPoints = (doc, cs) -> {
+            cs.setNonStrokingColor(1f);
+            cs.moveTo(60, 690);
+            for (int i = 1; i <= 600; i++) {
+                cs.lineTo(60 + i * 400f / 600, 690 - i % 2);
+            }
+            cs.lineTo(460, 720);
+            cs.lineTo(60, 720);
+            cs.fill();
+        };
+        Cover manyOutlines = (doc, cs) -> {
+            cs.setNonStrokingColor(1f);
+            for (int i = 0; i < 1_500; i++) {
+                float x = 50 + (i % 100) * 5;
+                float y = 100 + (i / 100) * 5;
+                cs.moveTo(x, y);
+                for (int point = 1; point < 20; point++) {
+                    cs.lineTo(x + point % 4, y + point / 7f);
+                }
+                cs.fill();
+            }
+            cs.moveTo(60, 690);
+            cs.lineTo(460, 690);
+            cs.lineTo(470, 705);
+            cs.lineTo(460, 720);
+            cs.lineTo(60, 720);
+            cs.fill();
+        };
+
+        assertEquals(1, coveredFindings(pdfWithCoveredLine(PAYLOAD, manyRectangles)).size());
+        assertEquals(1, coveredFindings(pdfWithCoveredLine(PAYLOAD, manyPoints)).size());
+        assertEquals(1, coveredFindings(pdfWithCoveredLine(PAYLOAD, manyOutlines)).size());
+    }
+
+    @Test
+    void aWhiteHeadingOnADarkBannerIsReadableAfterManyShapes() throws IOException {
+        byte[] pdf = pdfWithCoveredLine("Contents", (doc, cs) -> {
+            specks(cs, 3_000, false);
+            cs.setNonStrokingColor(0f);
+            cs.addRect(60, 590, 400, 30);
+            cs.fill();
+            cs.setNonStrokingColor(1f);
+            cs.beginText();
+            cs.newLineAtOffset(72, 600);
+            cs.showText("Quarterly results by region");
+            cs.endText();
+        });
+
+        PdfScannerService.PdfData data = service.processPdf(pdf, List.of());
+
+        assertTrue(data.visualObfuscationFindings().isEmpty(), data.visualObfuscationFindings().toString());
+        assertTrue(data.limitations().isEmpty(), data.limitations().toString());
+    }
+
+    @Test
+    void whiteTextAmongTooManyShapesIsNeverPassedAsClean() throws IOException {
+        // The banner is no longer remembered, so its colour is unknown, not assumed white
+        byte[] pdf = pdfWithCoveredLine("Contents", (doc, cs) -> {
+            cs.setNonStrokingColor(0f);
+            cs.addRect(60, 590, 400, 30);
+            cs.fill();
+            specks(cs, 3_000, false);
+            cs.setNonStrokingColor(1f);
+            cs.beginText();
+            cs.newLineAtOffset(72, 600);
+            cs.showText("Quarterly results by region");
+            cs.endText();
+        });
+
+        PdfScannerService.PdfData data = service.processPdf(pdf, List.of());
+
+        assertTrue(data.visualObfuscationFindings().isEmpty(), data.visualObfuscationFindings().toString());
+        assertTrue(data.limitations().stream().anyMatch(l -> l.startsWith("Light text over")), data.limitations().toString());
+    }
+
     @Test
     void aBoxClippedAwayFromTheTextHidesNothing() throws IOException {
         // The reader sees a box over the text; only the drawn page shows the clip

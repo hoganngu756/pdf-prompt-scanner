@@ -86,6 +86,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private boolean subpathIsRectangle = false;
     /** The subpath has curves (a rounded corner, a circle): a rectangle only if it nearly fills its box. */
     private boolean subpathHasCurve = false;
+    /** The box around the points past {@link #MAX_SUBPATH_POINTS}, or null when there are none. */
+    private float[] subpathExcess = null;
     /** Stands for a fill whose colour cannot be worked out: a gradient, pattern or image. */
     private static final float[] UNKNOWN_BACKGROUND = new float[0];
     /** Smallest share of its bounding box a curved shape must fill to count as a rounded rectangle. */
@@ -99,8 +101,18 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private static final float[] NO_CLIP = new float[0];
     private int currentPageIndex = 0;
 
-    /** Bounds the shapes remembered per page, as the glyph cap bounds text. */
+    /**
+     * Shapes remembered one by one per page. Past it the oldest are merged into
+     * a box rather than new ones forgotten: 2,000 specks drawn first would
+     * otherwise let a white box over text go unnoticed.
+     */
     private static final int MAX_FILLS_PER_PAGE = 2_000;
+    /** How many of this page's shapes have been merged; the ones in {@link #fills} came after them. */
+    private int mergedFills = 0;
+    /** The box around every merged shape, any of which may have been drawn over text. */
+    private float[] mergedCover = null;
+    /** The box around the merged shapes that can be a background, whose colours are no longer known. */
+    private float[] mergedBackground = null;
     private static final int MAX_PENDING_RECTANGLES = 1_000;
     /** A shape this opaque hides what is behind it and sets the text's background. */
     private static final float OPAQUE_ALPHA = 0.5f;
@@ -120,6 +132,20 @@ public class HighlightingTextStripper extends PDFTextStripper {
              float[][] parts, boolean evenOdd) {
             this(minX, minY, maxX, maxY, rgb, polygon, parts, evenOdd, false);
         }
+
+        float[] box() {
+            return new float[] {minX, minY, maxX, maxY};
+        }
+
+        int outlinePoints() {
+            int points = polygon != null ? polygon.length / 2 : 0;
+            if (parts != null) {
+                for (float[] part : parts) {
+                    points += part.length / 2;
+                }
+            }
+            return points;
+        }
     }
 
     /**
@@ -137,9 +163,15 @@ public class HighlightingTextStripper extends PDFTextStripper {
     /**
      * A shape added to the current path: its box, its outline unless it is a
      * rectangle, and its corners in the order drawn (which way round it goes
-     * decides, under the nonzero rule, whether it is a hole).
+     * decides, under the nonzero rule, whether it is a hole). {@code approximate}
+     * when only the box is known, because the outline was past a limit: what is
+     * painted lies somewhere inside it.
      */
-    private record Shape(float[] box, float[] polygon, float[] corners) {}
+    private record Shape(float[] box, float[] polygon, float[] corners, boolean approximate) {
+        static Shape within(float[] b) {
+            return new Shape(b, null, new float[] {b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3]}, true);
+        }
+    }
 
     /** Subpaths of one fill checked against each other for holes; more are taken as separate shapes. */
     private static final int MAX_COMPOUND_PARTS = 64;
@@ -288,6 +320,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
         characterColors.clear();
         characterBackgrounds.clear();
         fills.clear();
+        mergedFills = 0;
+        mergedCover = null;
+        mergedBackground = null;
         fillsBeforeGlyph.clear();
         coverWork = 0;
         coverWorkExceeded = false;
@@ -332,7 +367,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         if (rgb != null) {
             characterColors.put(text, rgb);
         }
-        fillsBeforeGlyph.put(text, fills.size());
+        fillsBeforeGlyph.put(text, mergedFills + fills.size());
         float[] background = backgroundBehind(text);
         if (background != null) {
             characterBackgrounds.put(text, background);
@@ -854,7 +889,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     /** Whether an opaque fill or image painted after the glyph reaches its middle. */
     private boolean isCoveredLater(TextPosition tp) {
         Integer before = fillsBeforeGlyph.get(tp);
-        if (before == null || before >= fills.size() || coverWorkExceeded) {
+        if (before == null || before >= mergedFills + fills.size() || coverWorkExceeded) {
             return false;
         }
         try {
@@ -863,7 +898,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
             PDRectangle crop = getCurrentPage().getCropBox();
             float x = (quad[0] + quad[6]) / 2 + crop.getLowerLeftX();
             float y = (quad[1] + quad[7]) / 2 + crop.getLowerLeftY();
-            for (int i = before; i < fills.size(); i++) {
+            if (before < mergedFills && contains(mergedCover, x, y)) {
+                return true;
+            }
+            for (int i = Math.max(0, before - mergedFills); i < fills.size(); i++) {
                 if (++coverWork > MAX_COVER_WORK_PER_PAGE) {
                     coverWorkExceeded = true;
                     pagesNotCheckedForCover++;
@@ -958,7 +996,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 case "c" -> addSubpathPoints(operands, 6, true);
                 case "v", "y" -> addSubpathPoints(operands, 4, true);
                 case "re" -> {
-                    if (operands.size() >= 4 && pendingRectangles.size() < MAX_PENDING_RECTANGLES
+                    if (operands.size() >= 4
                             && operands.stream().allMatch(o -> o instanceof org.apache.pdfbox.cos.COSNumber)) {
                         float x = ((org.apache.pdfbox.cos.COSNumber) operands.get(0)).floatValue();
                         float y = ((org.apache.pdfbox.cos.COSNumber) operands.get(1)).floatValue();
@@ -979,7 +1017,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                             minY = Math.min(minY, point.y);
                             maxY = Math.max(maxY, point.y);
                         }
-                        pendingRectangles.add(new Shape(new float[] {minX, minY, maxX, maxY}, null, corners));
+                        addPending(new Shape(new float[] {minX, minY, maxX, maxY}, null, corners, false));
                     }
                 }
                 case "f", "F", "f*", "B", "B*", "b", "b*" -> {
@@ -994,11 +1032,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
                             return;
                         }
                         for (Shape shape : pendingRectangles) {
-                            if (fills.size() < MAX_FILLS_PER_PAGE) {
-                                float[] b = shape.box();
-                                fills.add(new Fill(b[0], b[1], b[2], b[3],
-                                        rgb != null ? rgb : UNKNOWN_BACKGROUND, shape.polygon()));
-                            }
+                            float[] b = shape.box();
+                            addFill(new Fill(b[0], b[1], b[2], b[3],
+                                    rgb != null && !shape.approximate() ? rgb : UNKNOWN_BACKGROUND,
+                                    shape.polygon()));
                         }
                     }
                     pendingRectangles.clear();
@@ -1013,15 +1050,13 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 case "W", "W*" -> clipRequested = true;
                 // A gradient painted straight into the clip, as WebKit and others do
                 case "sh" -> {
-                    if (fills.size() < MAX_FILLS_PER_PAGE) {
-                        float[] area = clip;
-                        if (area == null) {
-                            PDRectangle crop = getCurrentPage().getCropBox();
-                            area = new float[] {crop.getLowerLeftX(), crop.getLowerLeftY(),
-                                    crop.getUpperRightX(), crop.getUpperRightY()};
-                        }
-                        fills.add(new Fill(area[0], area[1], area[2], area[3], UNKNOWN_BACKGROUND, null));
+                    float[] area = clip;
+                    if (area == null) {
+                        PDRectangle crop = getCurrentPage().getCropBox();
+                        area = new float[] {crop.getLowerLeftX(), crop.getLowerLeftY(),
+                                crop.getUpperRightX(), crop.getUpperRightY()};
                     }
+                    addFill(new Fill(area[0], area[1], area[2], area[3], UNKNOWN_BACKGROUND, null));
                 }
                 // An image drawn under text: its colours are not known, whatever it is for
                 case "Do" -> {
@@ -1064,11 +1099,48 @@ public class HighlightingTextStripper extends PDFTextStripper {
         }
     }
 
-    /** Remembers the area an image is drawn into, the unit square under the current transform. */
-    private void addImage() {
+    /** Remembers a painted shape, merging the oldest half into one box when there are too many. */
+    private void addFill(Fill fill) {
         if (fills.size() >= MAX_FILLS_PER_PAGE) {
+            List<Fill> oldest = fills.subList(0, MAX_FILLS_PER_PAGE / 2);
+            for (Fill old : oldest) {
+                mergedCover = union(mergedCover, old.box());
+                if (!old.coverOnly()) {
+                    mergedBackground = union(mergedBackground, old.box());
+                }
+                polygonPointsStored = Math.max(0, polygonPointsStored - old.outlinePoints());
+            }
+            mergedFills += oldest.size();
+            oldest.clear();
+        }
+        fills.add(fill);
+    }
+
+    /** Adds a shape to the current path; past the limit, the last one grows to take in the rest. */
+    private void addPending(Shape shape) {
+        if (pendingRectangles.size() < MAX_PENDING_RECTANGLES) {
+            pendingRectangles.add(shape);
             return;
         }
+        int last = pendingRectangles.size() - 1;
+        pendingRectangles.set(last, Shape.within(union(pendingRectangles.get(last).box(), shape.box())));
+    }
+
+    /** The box around both; {@code box} may be null. */
+    private static float[] union(float[] box, float[] added) {
+        if (box == null) {
+            return added.clone();
+        }
+        return new float[] {Math.min(box[0], added[0]), Math.min(box[1], added[1]),
+                Math.max(box[2], added[2]), Math.max(box[3], added[3])};
+    }
+
+    private static boolean contains(float[] box, float x, float y) {
+        return box != null && x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3];
+    }
+
+    /** Remembers the area an image is drawn into, the unit square under the current transform. */
+    private void addImage() {
         org.apache.pdfbox.util.Matrix ctm = getGraphicsState().getCurrentTransformationMatrix();
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
@@ -1079,7 +1151,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
             minY = Math.min(minY, point.y);
             maxY = Math.max(maxY, point.y);
         }
-        fills.add(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null));
+        addFill(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null));
     }
 
     /**
@@ -1189,7 +1261,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
      */
     private void addStroke() {
         org.apache.pdfbox.pdmodel.graphics.state.PDGraphicsState state = getGraphicsState();
-        if (strokePathPoints == 0 || fills.size() >= MAX_FILLS_PER_PAGE
+        if (strokePathPoints == 0
                 || state.getAlphaConstant() < OPAQUE_ALPHA) {
             return;
         }
@@ -1230,7 +1302,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 points++;
             }
             if (polygonPointsStored + points > MAX_POLYGON_POINTS_PER_PAGE) {
-                fills.add(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null, null, false, true));
+                addFill(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null, null, false, true));
                 return;
             }
         }
@@ -1242,7 +1314,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         }
         polygonPointsStored += points;
         // A stroke's outline is filled by the nonzero rule
-        fills.add(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null,
+        addFill(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null,
                 parts.toArray(float[][]::new), false, true));
     }
 
@@ -1276,18 +1348,16 @@ public class HighlightingTextStripper extends PDFTextStripper {
      * the page budget, and the area is taken as unknown.
      */
     private void addCompoundFill(float[] rgb, boolean evenOdd) {
-        if (fills.size() >= MAX_FILLS_PER_PAGE) {
-            return;
-        }
         float[] box = unionOf(pendingRectangles);
         int points = pendingRectangles.stream().mapToInt(s -> s.corners().length / 2).sum();
-        if (polygonPointsStored + points > MAX_POLYGON_POINTS_PER_PAGE) {
-            fills.add(new Fill(box[0], box[1], box[2], box[3], UNKNOWN_BACKGROUND, null));
+        if (polygonPointsStored + points > MAX_POLYGON_POINTS_PER_PAGE
+                || pendingRectangles.stream().anyMatch(Shape::approximate)) {
+            addFill(new Fill(box[0], box[1], box[2], box[3], UNKNOWN_BACKGROUND, null));
             return;
         }
         polygonPointsStored += points;
         float[][] parts = pendingRectangles.stream().map(Shape::corners).toArray(float[][]::new);
-        fills.add(new Fill(box[0], box[1], box[2], box[3], rgb, null, parts, evenOdd));
+        addFill(new Fill(box[0], box[1], box[2], box[3], rgb, null, parts, evenOdd));
     }
 
     /** Whether the point is painted by the subpaths filled together, by the even-odd or nonzero rule. */
@@ -1309,13 +1379,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
     }
 
     private static float[] unionOf(List<Shape> shapes) {
-        float[] union = shapes.get(0).box().clone();
+        float[] union = null;
         for (Shape shape : shapes) {
-            float[] r = shape.box();
-            union[0] = Math.min(union[0], r[0]);
-            union[1] = Math.min(union[1], r[1]);
-            union[2] = Math.max(union[2], r[2]);
-            union[3] = Math.max(union[3], r[3]);
+            union = union(union, shape.box());
         }
         return union;
     }
@@ -1332,6 +1398,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         subpath.clear();
         subpathIsRectangle = false;
         subpathHasCurve = false;
+        subpathExcess = null;
     }
 
     /** Adds the points of an m, l, c, v or y operator, in page coordinates. */
@@ -1344,17 +1411,18 @@ public class HighlightingTextStripper extends PDFTextStripper {
         if (subpath.isEmpty()) {
             subpathIsRectangle = true;
         }
-        if (subpath.size() + numbers / 2 > MAX_SUBPATH_POINTS) {
-            subpathIsRectangle = false;
-            return;
-        }
+        boolean tooLong = subpathExcess != null || subpath.size() + numbers / 2 > MAX_SUBPATH_POINTS;
         subpathHasCurve |= curve;
         org.apache.pdfbox.util.Matrix ctm = getGraphicsState().getCurrentTransformationMatrix();
         for (int i = 0; i < numbers; i += 2) {
             java.awt.geom.Point2D.Float point = ctm.transformPoint(
                     ((org.apache.pdfbox.cos.COSNumber) operands.get(i)).floatValue(),
                     ((org.apache.pdfbox.cos.COSNumber) operands.get(i + 1)).floatValue());
-            subpath.add(new float[] {point.x, point.y});
+            if (tooLong) {
+                subpathExcess = union(subpathExcess, new float[] {point.x, point.y, point.x, point.y});
+            } else {
+                subpath.add(new float[] {point.x, point.y});
+            }
         }
     }
 
@@ -1362,7 +1430,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private void endSubpath() {
         try {
             int count = subpath.size();
-            if (!subpathIsRectangle || count < 4 || pendingRectangles.size() >= MAX_PENDING_RECTANGLES) {
+            if (!subpathIsRectangle || count < 4) {
                 return;
             }
             float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
@@ -1372,6 +1440,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 maxX = Math.max(maxX, p[0]);
                 minY = Math.min(minY, p[1]);
                 maxY = Math.max(maxY, p[1]);
+            }
+            if (subpathExcess != null) {
+                addPending(Shape.within(union(subpathExcess, new float[] {minX, minY, maxX, maxY})));
+                return;
             }
             if (!(maxX > minX && maxY > minY)) {
                 return;
@@ -1401,15 +1473,16 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 points[2 * i] = subpath.get(i * stride)[0];
                 points[2 * i + 1] = subpath.get(i * stride)[1];
             }
-            if (!accepted && polygonPointsStored + kept <= MAX_POLYGON_POINTS_PER_PAGE) {
+            if (!accepted && polygonPointsStored + kept > MAX_POLYGON_POINTS_PER_PAGE) {
+                addPending(Shape.within(new float[] {minX, minY, maxX, maxY}));
+                return;
+            }
+            if (!accepted) {
                 // Not a box: a circle, a triangle, a leaf. Kept by its outline.
                 outline = points;
                 polygonPointsStored += kept;
-                accepted = true;
             }
-            if (accepted) {
-                pendingRectangles.add(new Shape(new float[] {minX, minY, maxX, maxY}, outline, points));
-            }
+            addPending(new Shape(new float[] {minX, minY, maxX, maxY}, outline, points, false));
         } finally {
             resetSubpath();
         }
@@ -1450,7 +1523,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     /** The colour of the latest filled rectangle under the glyph, if any was drawn before it. */
     private float[] backgroundBehind(TextPosition tp) {
-        if (fills.isEmpty()) {
+        if (fills.isEmpty()) { // merging always leaves the newest shapes here
             return null;
         }
         try {
@@ -1489,6 +1562,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
                         return fill.rgb();
                     }
                 }
+            }
+            if (contains(mergedBackground, x, y)) {
+                return UNKNOWN_BACKGROUND;
             }
         } catch (Exception e) {
             // no background known
