@@ -357,11 +357,11 @@ public class PdfScannerService {
         try {
             return Loader.loadPDF(bytes);
         } catch (InvalidPasswordException e) {
-            throw new IllegalArgumentException(
+            throw new UnscannableFileException(
                     "This PDF is password-protected. Remove the password and upload it again.");
         } catch (IOException e) {
             log.info("Rejected an upload PDFBox could not parse: {}", e.getMessage());
-            throw new IllegalArgumentException(
+            throw new UnscannableFileException(
                     "This file could not be read as a PDF. It may be damaged or not a PDF at all.");
         }
     }

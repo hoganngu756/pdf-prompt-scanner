@@ -1,20 +1,21 @@
 package com.promptscanner.backend.controller;
 
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.error.RequestRefusedException;
 import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
-import com.promptscanner.backend.service.ScanLimitException;
 import com.promptscanner.backend.service.ScanOrchestrationService;
 import com.promptscanner.backend.service.Verdicts;
 import com.promptscanner.backend.util.DailyAllowance;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
@@ -53,6 +54,8 @@ public class ScanController {
     /** Ceiling on addresses tracked in a day, so the map can't grow without bound. */
     private static final int MAX_AI_CLIENTS = 100_000;
 
+    private static final Duration RETRY_SOON = Duration.ofSeconds(10);
+
     static final String AI_ALLOWANCE_USED =
             "You have used today's AI analyses, so this layer did not run. The other checks still ran. "
                     + "AI analysis is available again after midnight Pacific time.";
@@ -76,30 +79,14 @@ public class ScanController {
             @RequestParam(value = "useLLM", defaultValue = "false") boolean useLLM,
             @RequestParam(value = "useHeuristics", defaultValue = "true") boolean useHeuristics,
             HttpServletRequest request
-    ) throws InterruptedException {
-        ScanResponse response = new ScanResponse();
-
-        if (file.isEmpty()) {
-            response.setError("File is empty or missing.");
-            return ResponseEntity.badRequest().body(response);
-        }
-
-        // Security: Validate file type
-        String contentType = file.getContentType();
-        String originalName = file.getOriginalFilename();
-        if (contentType == null || !contentType.equals("application/pdf") ||
-            originalName == null || !originalName.toLowerCase().endsWith(".pdf")) {
-            response.setError("Invalid file type. Only PDF files are accepted.");
-            return ResponseEntity.badRequest().body(response);
-        }
+    ) throws InterruptedException, IOException {
+        requirePdf(file);
 
         // Refused at once rather than queued, so one client can't fill the line either
         String client = clientAddress(request);
         if (!clientsScanning.add(client)) {
-            response.setError("You already have a scan in progress. Wait for it to finish, then try again.");
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .header(HttpHeaders.RETRY_AFTER, "10")
-                    .body(response);
+            throw new RequestRefusedException(HttpStatus.TOO_MANY_REQUESTS,
+                    "You already have a scan in progress. Wait for it to finish, then try again.", RETRY_SOON);
         }
 
         // Waiting is cheap: the upload is still on disk at this point.
@@ -112,10 +99,8 @@ public class ScanController {
             }
         }
         if (!acquired) {
-            response.setError("The scanner is busy. Please try again in a moment.");
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .header(HttpHeaders.RETRY_AFTER, "10")
-                    .body(response);
+            throw new RequestRefusedException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "The scanner is busy. Please try again in a moment.", RETRY_SOON);
         }
 
         // The slot protects memory, and the parsed document is gone once extraction
@@ -139,17 +124,21 @@ public class ScanController {
                 result.setVerdict(Verdicts.decide(result));
             }
             return ResponseEntity.ok(result);
-        } catch (ScanLimitException e) {
-            response.setError(e.getMessage());
-            response.setLimitsReached(true);
-            return ResponseEntity.badRequest().body(response);
-        } catch (IllegalArgumentException e) {
-            response.setError(e.getMessage());
-            return ResponseEntity.badRequest().body(response);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to process the PDF file", e);
         } finally {
             releaseSlot.run();
+        }
+    }
+
+    /** A quick look at what was sent; whether it really is a PDF is known once it is parsed. */
+    private static void requirePdf(MultipartFile file) {
+        if (file.isEmpty()) {
+            throw new RequestRefusedException(HttpStatus.BAD_REQUEST, "File is empty or missing.");
+        }
+        String name = file.getOriginalFilename();
+        if (!"application/pdf".equals(file.getContentType())
+                || name == null || !name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            throw new RequestRefusedException(HttpStatus.BAD_REQUEST,
+                    "Invalid file type. Only PDF files are accepted.");
         }
     }
 

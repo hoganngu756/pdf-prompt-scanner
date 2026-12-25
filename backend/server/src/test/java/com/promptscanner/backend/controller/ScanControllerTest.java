@@ -92,7 +92,7 @@ class ScanControllerTest {
                 new org.springframework.web.multipart.MaxUploadSizeExceededException(10));
 
         org.junit.jupiter.api.Assertions.assertEquals(413, response.getStatusCode().value());
-        org.junit.jupiter.api.Assertions.assertEquals(true, response.getBody().get("limitsReached"));
+        org.junit.jupiter.api.Assertions.assertTrue(response.getBody().limitsReached());
     }
 
     @Test
@@ -193,5 +193,60 @@ class ScanControllerTest {
         mockMvc.perform(multipart("/api/scan").file(notPdf))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error", containsString("Only PDF")));
+    }
+
+    // ----- requests the client got wrong -----
+
+    @Test
+    void aMalformedScanRequestIsTheClientsErrorNotOurs() throws Exception {
+        // No file, a file sent as plain text, not multipart, and no body at all
+        mockMvc.perform(multipart("/api/scan"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error", containsString("No file was sent")));
+        mockMvc.perform(multipart("/api/scan").param("file", "hello"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/scan").contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error", containsString("multipart/form-data")));
+        mockMvc.perform(post("/api/scan"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(multipart("/api/scan")
+                        .file(new MockMultipartFile("file", "a.pdf", "application/pdf", new byte[] {1}))
+                        .param("useLLM", "maybe"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error", containsString("useLLM")));
+    }
+
+    @Test
+    void everyErrorHasTheSameShape() throws Exception {
+        for (var request : java.util.List.of(
+                multipart("/api/scan"),
+                multipart("/api/scan").file(new MockMultipartFile("file", "a.pdf", "application/pdf", new byte[0])),
+                get("/api/nope"), get("/api/scan"),
+                get("/api/rules").accept("application/xml"))) {
+            mockMvc.perform(request)
+                    .andExpect(status().is4xxClientError())
+                    .andExpect(content().contentType("application/json"))
+                    .andExpect(jsonPath("$.length()").value(2))
+                    .andExpect(jsonPath("$.error").isNotEmpty())
+                    .andExpect(jsonPath("$.limitsReached").value(false));
+        }
+    }
+
+    @Test
+    void anUnsupportedMethodSaysWhichOneIs() throws Exception {
+        mockMvc.perform(get("/api/scan"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string("Allow", "POST"));
+    }
+
+    @Test
+    void aFaultOfOursIsA500ThatLeaksNothing() {
+        // An IllegalArgumentException used to be sent to the client word for word
+        var response = new GlobalExceptionHandler().handleAllExceptions(
+                new IllegalArgumentException("/srv/app/internal detail"));
+
+        org.junit.jupiter.api.Assertions.assertEquals(500, response.getStatusCode().value());
+        org.junit.jupiter.api.Assertions.assertFalse(response.getBody().error().contains("internal detail"));
     }
 }

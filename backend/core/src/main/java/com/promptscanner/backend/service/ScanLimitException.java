@@ -5,7 +5,7 @@ package com.promptscanner.backend.service;
  * count, rather than for being unreadable. The command-line tool lifts those
  * limits, so the web app can point there.
  */
-public class ScanLimitException extends IllegalArgumentException {
+public class ScanLimitException extends UnscannableFileException {
 
     public ScanLimitException(String message) {
         super(message);

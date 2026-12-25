@@ -1,13 +1,16 @@
 package com.promptscanner.backend.interceptor;
 
+import com.promptscanner.backend.error.RequestRefusedException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -94,12 +97,11 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
 
         if (!bucket.tryConsume()) {
             log.warn("Rate limit exceeded for client {} on {} requests", pseudonym(ip), isScan ? "scan" : "read");
-            response.setStatus(429); // Too Many Requests
-            response.setContentType("application/json");
-            response.getWriter().write(isScan
-                    ? "{\"error\": \"Too many scan requests. Please wait before scanning again.\"}"
-                    : "{\"error\": \"Too many requests. Please wait a moment.\"}");
-            return false;
+            throw new RequestRefusedException(HttpStatus.TOO_MANY_REQUESTS, isScan
+                    ? "Too many scan requests. Please wait before scanning again."
+                    : "Too many requests. Please wait a moment.",
+                    // The time one more request takes to earn, rounded up
+                    Duration.ofSeconds(limit > 0 ? (60 + limit - 1) / limit : 60));
         }
 
         return true;

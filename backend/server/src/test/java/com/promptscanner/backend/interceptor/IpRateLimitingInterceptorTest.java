@@ -1,7 +1,9 @@
 package com.promptscanner.backend.interceptor;
 
+import com.promptscanner.backend.error.RequestRefusedException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -31,7 +33,13 @@ class IpRateLimitingInterceptorTest {
         MockHttpServletRequest req = new MockHttpServletRequest(method, uri);
         req.setRequestURI(uri);
         req.addHeader("X-Forwarded-For", ip);
-        return interceptor.preHandle(req, new MockHttpServletResponse(), new Object());
+        try {
+            return interceptor.preHandle(req, new MockHttpServletResponse(), new Object());
+        } catch (RequestRefusedException e) {
+            assertEquals(HttpStatus.TOO_MANY_REQUESTS, e.status());
+            assertTrue(e.retryAfter().toSeconds() > 0);
+            return false;
+        }
     }
 
     private boolean scan(String ip) throws Exception {

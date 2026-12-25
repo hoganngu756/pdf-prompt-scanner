@@ -7,14 +7,13 @@ public class ScanResponse {
     private LlmResult llmResult;
     private VisualObfuscationResult visualObfuscationResult;
     private DocumentStructureResult documentStructureResult;
-    private String error;
     private List<String> previewImagesBase64;
     private List<Integer> previewPageNumbers;
     private List<String> limitations = List.of();
     private Verdict verdict;
     private boolean limitsReached;
 
-    /** The overall answer. Absent when the scan failed; see {@link #getError()}. */
+    /** The overall answer. */
     public Verdict getVerdict() { return verdict; }
     public void setVerdict(Verdict verdict) { this.verdict = verdict; }
 
@@ -52,9 +51,6 @@ public class ScanResponse {
 
     public DocumentStructureResult getDocumentStructureResult() { return documentStructureResult; }
     public void setDocumentStructureResult(DocumentStructureResult documentStructureResult) { this.documentStructureResult = documentStructureResult; }
-
-    public String getError() { return error; }
-    public void setError(String error) { this.error = error; }
 
     public static class HeuristicResult {
         private final boolean safe;

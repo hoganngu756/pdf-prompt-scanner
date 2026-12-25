@@ -46,7 +46,7 @@ class PdfScannerServiceTest {
         // OCR, so checking afterwards would mean paying the cost we are refusing.
         ReflectionTestUtils.setField(service, "maxPages", 2);
 
-        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+        UnscannableFileException thrown = assertThrows(UnscannableFileException.class,
                 () -> service.processPdf(pdfOf(3), List.of()));
 
         assertTrue(thrown.getMessage().contains("maximum allowed page count"));

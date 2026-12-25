@@ -3,6 +3,7 @@ package com.promptscanner.backend.cli;
 import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.dto.Verdict;
 import com.promptscanner.backend.service.ScanOrchestrationService;
+import com.promptscanner.backend.service.UnscannableFileException;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -155,7 +156,7 @@ final class ScanCommand {
         ScanResponse response;
         try {
             response = scanner.orchestrateScan(pdf, options.ai(), options.rules());
-        } catch (IllegalArgumentException e) {
+        } catch (UnscannableFileException e) {
             // Our own message, about the file: not a PDF, password-protected, too large
             return failed(name, e.getMessage());
         } catch (IOException | RuntimeException e) {

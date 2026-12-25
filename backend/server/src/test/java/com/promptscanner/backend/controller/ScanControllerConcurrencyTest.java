@@ -1,10 +1,11 @@
 package com.promptscanner.backend.controller;
 
 import com.promptscanner.backend.dto.ScanResponse;
+import com.promptscanner.backend.error.RequestRefusedException;
 import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
 import com.promptscanner.backend.service.ScanOrchestrationService;
+import com.promptscanner.backend.service.UnscannableFileException;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
@@ -38,9 +39,10 @@ class ScanControllerConcurrencyTest {
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller));
         assertTrue(started.await(5, TimeUnit.SECONDS));
 
-        var refused = controller.scanPdf(file, false, true, from("10.0.0.2"));
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, refused.getStatusCode());
-        assertNotNull(refused.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
+        var refused = assertThrows(RequestRefusedException.class,
+                () -> controller.scanPdf(file, false, true, from("10.0.0.2")));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, refused.status());
+        assertNotNull(refused.retryAfter());
 
         finish.countDown();
         assertEquals(HttpStatus.OK, first.get(5, TimeUnit.SECONDS));
@@ -85,7 +87,7 @@ class ScanControllerConcurrencyTest {
     @Test
     void freesTheSlotWhenAScanFails() throws Exception {
         when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any()))
-                .thenThrow(new IllegalArgumentException("bad file"))
+                .thenThrow(new UnscannableFileException("bad file"))
                 .thenReturn(new ScanResponse());
         ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
 
@@ -116,10 +118,11 @@ class ScanControllerConcurrencyTest {
         CompletableFuture<HttpStatus> first = CompletableFuture.supplyAsync(() -> scan(controller, "10.0.0.1"));
         assertTrue(started.await(5, TimeUnit.SECONDS));
 
-        var refused = controller.scanPdf(file, false, true, from("10.0.0.1"));
-        assertEquals(HttpStatus.TOO_MANY_REQUESTS, refused.getStatusCode());
-        assertNotNull(refused.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
-        assertTrue(refused.getBody().getError().contains("already have a scan"), refused.getBody().getError());
+        var refused = assertThrows(RequestRefusedException.class,
+                () -> controller.scanPdf(file, false, true, from("10.0.0.1")));
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, refused.status());
+        assertNotNull(refused.retryAfter());
+        assertTrue(refused.getMessage().contains("already have a scan"), refused.getMessage());
 
         finish.countDown();
         assertEquals(HttpStatus.OK, first.get(5, TimeUnit.SECONDS));
@@ -181,7 +184,7 @@ class ScanControllerConcurrencyTest {
     @Test
     void freesTheAddressWhenAScanFailsOrFindsTheServerBusy() throws Exception {
         when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any()))
-                .thenThrow(new IllegalArgumentException("bad file"))
+                .thenThrow(new UnscannableFileException("bad file"))
                 .thenReturn(new ScanResponse());
         ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
 
@@ -236,7 +239,11 @@ class ScanControllerConcurrencyTest {
     private HttpStatus scan(ScanController controller, String address) {
         try {
             return (HttpStatus) controller.scanPdf(file, false, true, from(address)).getStatusCode();
-        } catch (InterruptedException e) {
+        } catch (RequestRefusedException e) {
+            return e.status();
+        } catch (UnscannableFileException e) {
+            return HttpStatus.BAD_REQUEST;
+        } catch (InterruptedException | java.io.IOException e) {
             throw new IllegalStateException(e);
         }
     }
