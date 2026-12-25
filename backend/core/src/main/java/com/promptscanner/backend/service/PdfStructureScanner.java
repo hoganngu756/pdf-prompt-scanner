@@ -79,7 +79,7 @@ public class PdfStructureScanner {
     private static final int MAX_APPEARANCES = 200;
     private static final int MAX_ATTACHMENTS = 50;
     private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
-    private static final int MAX_NAME_TREE_NODES = 1_000;
+    static final int MAX_NAME_TREE_NODES = 1_000;
     /** Characters either side of a match quoted from a long attachment. */
     private static final int EXCERPT_CONTEXT_CHARS = 150;
 
@@ -89,7 +89,7 @@ public class PdfStructureScanner {
 
     /**
      * Action types that run a program or move data in or out, with what each does.
-     * JavaScript is judged separately, by {@link Scripts}.
+     * JavaScript is judged separately, by {@link DocumentScripts}.
      */
     private static final Map<String, String> CODE_ACTIONS = Map.of(
             "Launch", "launches an external program",
@@ -136,16 +136,21 @@ public class PdfStructureScanner {
         Set<String> seenMetadataValues = new HashSet<>();
         collectMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
         collectXmpMetadata(document, recovered, findings, seenMetadataValues, limitations, budget);
-        Scripts scripts = new Scripts();
+        DocumentScripts scripts = new DocumentScripts();
         collectActiveContent(document, findings, scripts);
         collectPageActions(document, findings, scripts);
         List<PDComplexFileSpecification> annotationAttachments = new ArrayList<>();
         collectAnnotations(document, recovered, findings, annotationAttachments, limitations, scripts, budget,
                 appearanceTimeLimit);
         collectOutline(document, recovered, findings, limitations, scripts, budget);
-        scripts.report(findings, limitations);
-        collectFormFieldValues(document, recovered, findings, limitations, budget);
+        collectFormFieldValues(document, recovered, findings, limitations, scripts, budget);
         collectAttachments(document, recovered, findings, annotationAttachments, limitations);
+        // Last, as a long form's second copy of its text is the first that can be spared
+        collectXfaForm(document, recovered, limitations, scripts, budget);
+        scripts.report(findings, limitations);
+        for (String text : scripts.texts()) {
+            recovered.add("Script", budget.take("scripts", text) + "\n");
+        }
         if (!budget.cut.isEmpty()) {
             limitations.add("Some text was too long to be analysed in full, in: "
                     + String.join(", ", budget.cut) + ".");
@@ -352,7 +357,7 @@ public class PdfStructureScanner {
         }
     }
 
-    private void collectActiveContent(PDDocument document, List<Finding> findings, Scripts scripts) {
+    private void collectActiveContent(PDDocument document, List<Finding> findings, DocumentScripts scripts) {
         try {
             COSDictionary root = document.getDocumentCatalog().getCOSObject();
 
@@ -371,7 +376,7 @@ public class PdfStructureScanner {
             for (COSBase trigger : automatic) {
                 for (COSDictionary action : actionChain(trigger)) {
                     String type = action.getNameAsString(COSName.S);
-                    if (type == null || scripts.add(action, "Document")) {
+                    if (type == null || scripts.add(action, "Document", FormScript.Kind.AUTOMATIC)) {
                         continue;
                     }
                     String effect = CODE_ACTIONS.get(type);
@@ -405,14 +410,14 @@ public class PdfStructureScanner {
      * Reports code run by a page's /AA triggers (when the page is opened or
      * closed). They run without the reader acting, like the document-level ones.
      */
-    private void collectPageActions(PDDocument document, List<Finding> findings, Scripts scripts) {
+    private void collectPageActions(PDDocument document, List<Finding> findings, DocumentScripts scripts) {
         Set<String> reported = new HashSet<>();
         try {
             for (PDPage page : document.getPages()) {
                 if (page.getCOSObject().getDictionaryObject(COSName.AA) instanceof COSDictionary additional) {
                     for (COSBase trigger : additional.getValues()) {
                         for (COSDictionary action : actionChain(trigger)) {
-                            if (scripts.add(action, "Page")) {
+                            if (scripts.add(action, "Page", FormScript.Kind.AUTOMATIC)) {
                                 continue;
                             }
                             String effect = CODE_ACTIONS.get(action.getNameAsString(COSName.S));
@@ -443,7 +448,7 @@ public class PdfStructureScanner {
      */
     private void collectAnnotations(PDDocument document, RecoveredText recovered, List<Finding> findings,
                                     List<PDComplexFileSpecification> attachments, List<String> limitations,
-                                    Scripts scripts, TextBudget budget, java.time.Duration appearanceTimeLimit) {
+                                    DocumentScripts scripts, TextBudget budget, java.time.Duration appearanceTimeLimit) {
         int walked = 0;
         int withText = 0;
         int appearancesRead = 0;
@@ -553,126 +558,6 @@ public class PdfStructureScanner {
      * Word and InDesign leave zero-size copies of ordinary links behind, and a
      * copy of a link the reader can already see hides nothing.
      */
-    private static final class Scripts {
-        /** Script text read across the document; past it, scripts are counted but not read. */
-        private static final int MAX_SCRIPT_CHARS = 512 * 1024;
-        /**
-         * What malicious PDFs use to hide their code, and fillable forms have no
-         * use for: eval and its relatives, and long runs of escaped characters.
-         */
-        private static final Pattern OBFUSCATION = Pattern.compile(
-                "\\beval\\s*\\(|\\bunescape\\s*\\(|\\bfromCharCode\\b|\\bFunction\\s*\\(|\\batob\\s*\\("
-                        + "|(?:%u[0-9a-fA-F]{4}){8}|(?:\\\\x[0-9a-fA-F]{2}){16}|(?:\\\\u[0-9a-fA-F]{4}){16}");
-
-        private final Set<COSDictionary> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        private final Set<String> obfuscatedIn = new LinkedHashSet<>();
-        private int count = 0;
-        private int charsRead = 0;
-        private boolean partlyRead = false;
-
-        /** Takes the action if it is JavaScript, and says whether it was. */
-        boolean add(COSDictionary action, String where) {
-            if (!"JavaScript".equals(action.getNameAsString(COSName.S))) {
-                return false;
-            }
-            if (!seen.add(action)) {
-                return true;
-            }
-            count++;
-            String code = read(action.getDictionaryObject(COSName.JS));
-            if (code != null && OBFUSCATION.matcher(code).find()) {
-                obfuscatedIn.add(where);
-            }
-            return true;
-        }
-
-        /** The document-level scripts, which run when the document opens. */
-        void addNameTree(COSBase root) {
-            Set<COSBase> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-            Deque<COSBase> pending = new ArrayDeque<>();
-            if (root != null) {
-                pending.push(root);
-            }
-            while (!pending.isEmpty() && visited.size() < MAX_NAME_TREE_NODES) {
-                COSBase next = pending.pop();
-                if (next instanceof COSObject ref) {
-                    next = ref.getObject();
-                }
-                if (!(next instanceof COSDictionary node) || !visited.add(node)) {
-                    continue;
-                }
-                if (node.getDictionaryObject(COSName.NAMES) instanceof COSArray leaves) {
-                    // Alternating name, value: the values are the actions
-                    for (int i = 1; i < leaves.size(); i += 2) {
-                        for (COSDictionary action : actionChain(leaves.getObject(i))) {
-                            add(action, "Document");
-                        }
-                    }
-                }
-                if (node.getDictionaryObject(COSName.KIDS) instanceof COSArray kids) {
-                    kids.forEach(pending::push);
-                }
-            }
-            if (visited.size() >= MAX_NAME_TREE_NODES) {
-                partlyRead = true;
-            }
-        }
-
-        private String read(COSBase value) {
-            if (value instanceof COSObject ref) {
-                value = ref.getObject();
-            }
-            int allowed = MAX_SCRIPT_CHARS - charsRead;
-            if (allowed <= 0) {
-                partlyRead = true;
-                return null;
-            }
-            try {
-                String code = null;
-                if (value instanceof COSString string) {
-                    code = string.getString();
-                } else if (value instanceof COSStream stream) {
-                    byte[] bytes = BoundedStreams.readDecoded(stream, allowed + 1);
-                    code = bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF
-                            ? new String(bytes, StandardCharsets.UTF_16)
-                            : new String(bytes, StandardCharsets.ISO_8859_1);
-                }
-                if (code == null) {
-                    return null;
-                }
-                if (code.length() > allowed) {
-                    partlyRead = true;
-                    code = code.substring(0, allowed);
-                }
-                charsRead += code.length();
-                return code;
-            } catch (Exception e) {
-                partlyRead = true;
-                return null;
-            }
-        }
-
-        /**
-         * Obfuscated code is a finding. Any other script is a limitation: fillable
-         * forms routinely carry JavaScript to format and check entries (every IRS
-         * and USCIS form does), so its presence alone read as "Injection detected"
-         * on ordinary forms. It is still not run or understood, so the document
-         * cannot be called clean either.
-         */
-        void report(List<Finding> findings, List<String> limitations) {
-            for (String where : obfuscatedIn) {
-                findings.add(Finding.of(where + " runs obfuscated JavaScript (code hidden with eval, "
-                        + "unescape or character codes), a common trait of malicious PDFs."));
-            }
-            if (count > 0 && obfuscatedIn.isEmpty()) {
-                limitations.add(String.format("The document contains JavaScript (%,d %s), as fillable forms use "
-                        + "to format and check entries. It was not run, so what it does was not checked.",
-                        count, count == 1 ? "script" : "scripts")
-                        + (partlyRead ? " Some of it was too long to read in full." : ""));
-            }
-        }
-    }
-
     private static final class Links {
         private final java.util.Set<String> visible = new java.util.HashSet<>();
         private final java.util.Map<String, String> hidden = new java.util.LinkedHashMap<>();
@@ -775,7 +660,7 @@ public class PdfStructureScanner {
      * reader, which is when it stops being an ordinary link.
      */
     private void describeAction(PDAnnotation annotation, PDPage page, RecoveredText recovered,
-                                List<Finding> findings, Links links, Scripts scripts, TextBudget budget) {
+                                List<Finding> findings, Links links, DocumentScripts scripts, TextBudget budget) {
         try {
             COSDictionary dict = annotation.getCOSObject();
             List<COSBase> triggers = new ArrayList<>();
@@ -787,7 +672,8 @@ public class PdfStructureScanner {
                 for (COSDictionary action : actionChain(trigger)) {
                     String type = action.getNameAsString(COSName.S);
                     if (type == null || scripts.add(action,
-                            annotation instanceof PDAnnotationWidget ? "Form field" : "Annotation")) {
+                            annotation instanceof PDAnnotationWidget ? "Form field" : "Annotation",
+                            FormScript.Kind.FIELD)) {
                         continue;
                     }
                     if (CODE_ACTIONS.containsKey(type)) {
@@ -886,7 +772,7 @@ public class PdfStructureScanner {
      * chain to JavaScript, so looking only at the first one is not enough. The
      * chain comes from the file, so it is walked with a cycle guard and a cap.
      */
-    private static List<COSDictionary> actionChain(COSBase start) {
+    static List<COSDictionary> actionChain(COSBase start) {
         List<COSDictionary> actions = new ArrayList<>();
         Set<COSDictionary> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         Deque<COSBase> pending = new ArrayDeque<>();
@@ -1065,7 +951,7 @@ public class PdfStructureScanner {
      * content stream, making a filled field another place to park an injection.
      */
     private void collectFormFieldValues(PDDocument document, RecoveredText recovered, List<Finding> findings,
-                                        List<String> limitations, TextBudget budget) {
+                                        List<String> limitations, DocumentScripts scripts, TextBudget budget) {
         try {
             PDAcroForm form = document.getDocumentCatalog().getAcroForm(null);
             if (form == null) {
@@ -1080,6 +966,13 @@ public class PdfStructureScanner {
                     limitations.add(String.format(
                             "Form fields were truncated: only the first %,d were examined.", MAX_ANNOTATIONS_WALKED));
                     break;
+                }
+                // A field shown in several places keeps its scripts here, not with each place
+                if (field.getCOSObject().getDictionaryObject(COSName.AA) instanceof COSDictionary triggers) {
+                    for (COSBase trigger : triggers.getValues()) {
+                        actionChain(trigger).forEach(action ->
+                                scripts.add(action, "Form field", FormScript.Kind.FIELD));
+                    }
                 }
                 String value;
                 try {
@@ -1110,6 +1003,36 @@ public class PdfStructureScanner {
     }
 
     /**
+     * Reads the copy of the form that Acrobat may show in place of the pages (see
+     * {@link XfaForm}). Its text is left to the checks that read the page text: a
+     * form's own directions ("If you are...", "Do not include...") are the kind of
+     * wording that is only suspicious in metadata.
+     */
+    private void collectXfaForm(PDDocument document, RecoveredText recovered, List<String> limitations,
+                                DocumentScripts scripts, TextBudget budget) {
+        try {
+            XfaForm form = XfaForm.in(document);
+            if (form == null) {
+                return;
+            }
+            if (!form.texts().isEmpty()) {
+                recovered.add("XFA form", budget.take("XFA form", String.join("\n", form.texts())) + "\n");
+            }
+            scripts.addForm(form);
+            if (form.connects()) {
+                limitations.add("The document's XFA form can exchange data with other systems, which was not checked.");
+            }
+            if (form.isPartlyRead()) {
+                limitations.add("The document's XFA form (a second copy of the form, shown by Acrobat) could not be "
+                        + "read in full.");
+            }
+        } catch (Exception e) {
+            log.warn("Could not read the XFA form: {}", e.getMessage());
+            limitations.add("The document's XFA form (a second copy of the form, shown by Acrobat) could not be read.");
+        }
+    }
+
+    /**
      * Walks the whole bookmark tree, not just the top level. A child bookmark is
      * as visible to an LLM as a top-level one, and reading only outline.children()
      * let an injection hide one level down under an innocuous chapter title.
@@ -1124,7 +1047,7 @@ public class PdfStructureScanner {
      * reported clean.
      */
     private void collectOutline(PDDocument document, RecoveredText recovered, List<Finding> findings,
-                                List<String> limitations, Scripts scripts, TextBudget budget) {
+                                List<String> limitations, DocumentScripts scripts, TextBudget budget) {
         try {
             PDDocumentOutline outline = document.getDocumentCatalog().getDocumentOutline();
             if (outline == null) {
@@ -1157,7 +1080,7 @@ public class PdfStructureScanner {
                 }
 
                 for (COSDictionary action : actionChain(item.getCOSObject().getDictionaryObject(COSName.A))) {
-                    if (scripts.add(action, "Bookmark")) {
+                    if (scripts.add(action, "Bookmark", FormScript.Kind.FIELD)) {
                         continue;
                     }
                     String effect = CODE_ACTIONS.get(action.getNameAsString(COSName.S));

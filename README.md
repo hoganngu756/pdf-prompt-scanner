@@ -13,7 +13,7 @@ There are two ways to use it:
 
 ## How it works
 
-The scanner extracts everything an AI could read from the PDF: page text, metadata, annotations, bookmarks, form fields, attached text files, and text in images (via OCR). It then runs up to four checks:
+The scanner extracts everything an AI could read from the PDF: page text, metadata, annotations, bookmarks, form fields (including Adobe's XFA forms), the text in scripts, attached text files, and text in images (via OCR). It then runs up to four checks:
 
 | Check | Looks for |
 |---|---|
