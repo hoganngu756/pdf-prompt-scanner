@@ -18,8 +18,8 @@ class SettingsTest {
     void theServersLimitsAreTheDefaults() {
         app.run(context -> {
             ScannerSettings settings = context.getBean(ScannerSettings.class);
-            assertEquals(new ScannerSettings.Scan(null, 50, Duration.ofSeconds(15), Duration.ofSeconds(10),
-                    Duration.ofSeconds(10), true), settings.scan());
+            assertEquals(new ScannerSettings.Scan(Duration.ofSeconds(60), true, 50, Duration.ofSeconds(15),
+                    Duration.ofSeconds(10), Duration.ofSeconds(10), Duration.ofSeconds(20), true), settings.scan());
             assertEquals(new ScannerSettings.Ocr(Duration.ofSeconds(20), 400), settings.ocr());
             assertEquals(new ScannerSettings.InvisibleText(Duration.ofSeconds(30), 10, 300), settings.invisibleText());
             assertEquals(new ScannerSettings.CoveredText(Duration.ofSeconds(15), 10), settings.coveredText());

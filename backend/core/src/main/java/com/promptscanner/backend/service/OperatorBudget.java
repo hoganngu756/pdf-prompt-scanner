@@ -1,6 +1,7 @@
 package com.promptscanner.backend.service;
 
 import java.time.Duration;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -34,21 +35,37 @@ final class OperatorBudget {
         }
     }
 
+    /** Glyphs between looks at the clock. */
+    private static final int GLYPHS_PER_CHECK = 256;
+
     private final int maxOperatorsPerPage;
     private final long timeLimitNanos;
     private final LongSupplier clock;
+    private final BooleanSupplier fileOutOfTime;
     private long startedAt;
     private int operators;
+    private int glyphs;
 
     /** The clock starts now. */
     OperatorBudget(Duration timeLimit) {
-        this(MAX_OPERATORS_PER_PAGE, timeLimit, System::nanoTime);
+        this(timeLimit, () -> false);
+    }
+
+    /** @param fileOutOfTime ends the budget whatever is left of it, and whatever was excluded from it */
+    OperatorBudget(Duration timeLimit, BooleanSupplier fileOutOfTime) {
+        this(MAX_OPERATORS_PER_PAGE, timeLimit, System::nanoTime, fileOutOfTime);
     }
 
     OperatorBudget(int maxOperatorsPerPage, Duration timeLimit, LongSupplier clock) {
+        this(maxOperatorsPerPage, timeLimit, clock, () -> false);
+    }
+
+    private OperatorBudget(int maxOperatorsPerPage, Duration timeLimit, LongSupplier clock,
+                           BooleanSupplier fileOutOfTime) {
         this.maxOperatorsPerPage = maxOperatorsPerPage;
         this.timeLimitNanos = timeLimit.toNanos();
         this.clock = clock;
+        this.fileOutOfTime = fileOutOfTime;
         this.startedAt = clock.getAsLong();
     }
 
@@ -64,8 +81,18 @@ final class OperatorBudget {
         }
     }
 
+    /**
+     * Accounts for one glyph. A single operator can show any number of them, so
+     * looking at the clock between operators alone let one run far past the limit.
+     */
+    void chargeGlyph() {
+        if (++glyphs % GLYPHS_PER_CHECK == 0 && isOutOfTime()) {
+            throw new Exceeded();
+        }
+    }
+
     boolean isOutOfTime() {
-        return clock.getAsLong() - startedAt >= timeLimitNanos;
+        return clock.getAsLong() - startedAt >= timeLimitNanos || fileOutOfTime.getAsBoolean();
     }
 
     /** Time left before {@link #isOutOfTime()}, never negative. */

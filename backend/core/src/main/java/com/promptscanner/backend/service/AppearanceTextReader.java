@@ -82,6 +82,7 @@ final class AppearanceTextReader extends PDFTextStripper {
 
     @Override
     protected void processTextPosition(TextPosition text) {
+        budget.chargeGlyph();
         if (glyphs++ >= MAX_GLYPHS) {
             truncated = true;
             return;

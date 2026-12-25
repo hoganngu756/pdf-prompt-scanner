@@ -57,6 +57,47 @@ class OperatorBudgetTest {
     }
 
     @Test
+    void theFilesDeadlineEndsTheBudgetEvenDuringExcludedWork() {
+        AtomicLong now = new AtomicLong();
+        OperatorBudget budget = new OperatorBudget(AMPLE, () -> now.get() > 0);
+        assertDoesNotThrow(budget::charge);
+
+        budget.excluding(() -> now.set(1));
+        assertThrows(OperatorBudget.Exceeded.class, budget::charge);
+    }
+
+    /** Regression: the clock was read between operators only, and one can show any number of letters. */
+    @Test
+    void extractionStopsPartwayThroughASingleLongLine() throws IOException {
+        try (PDDocument document = new PDDocument()) {
+            addTextPage(document, "a".repeat(50_000));
+
+            HighlightingTextStripper stripper = new HighlightingTextStripper(List.of(), outOfTimeAfter(50));
+            String text = stripper.getText(document);
+
+            assertTrue(text.contains("aaa"), "what was read is kept");
+            assertTrue(text.length() < 45_000, "read " + text.length());
+            assertEquals(1, stripper.getIncompletePages());
+        }
+    }
+
+    @Test
+    void drawingStopsPartwayThroughASingleLongLine() throws IOException {
+        try (PDDocument document = new PDDocument()) {
+            addTextPage(document, "a".repeat(50_000));
+
+            assertTrue(new PdfPreviewRenderer().render(document, Map.of(0, List.of()), Map.of(), outOfTimeAfter(50))
+                    .pageNumbers().isEmpty());
+        }
+    }
+
+    /** Runs out after being asked this many times whether it has. */
+    private static OperatorBudget outOfTimeAfter(int looks) {
+        AtomicLong asked = new AtomicLong();
+        return new OperatorBudget(AMPLE, () -> asked.incrementAndGet() > looks);
+    }
+
+    @Test
     @org.junit.jupiter.api.Timeout(30)
     void textExtractionStopsAtTheBombButKeepsTheRestOfTheDocument() throws IOException {
         try (PDDocument document = new PDDocument()) {

@@ -10,37 +10,47 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScanTimeTest {
 
-    @Test
-    void perCheckKeepsEachChecksOwnLimit() {
-        ScanTime time = ScanTime.perCheck();
-
-        assertFalse(time.isShared());
-        assertEquals(Duration.ofSeconds(20), time.forCheck(Duration.ofSeconds(20)));
+    private static ScanTime start(String... settings) {
+        return ScanTime.start(TestSettings.with(settings).scan());
     }
 
     @Test
-    void aSharedDeadlineGivesEachCheckWhatIsLeft() {
-        ScanTime time = ScanTime.shared(Duration.ofSeconds(60));
+    void aCheckKeepsItsOwnLimitWhileTheFileHasMoreLeft() {
+        assertEquals(Duration.ofSeconds(20), start().forCheck(Duration.ofSeconds(20)));
+    }
 
-        Duration left = time.forCheck(Duration.ofSeconds(5));
+    @Test
+    void aCheckGetsNoMoreThanTheFileHasLeft() {
+        Duration left = start("app.scan.time-limit=5s").forCheck(Duration.ofSeconds(20));
+
+        assertTrue(left.compareTo(Duration.ofSeconds(5)) <= 0, left.toString());
+    }
+
+    @Test
+    void withoutLimitsPerCheckEachGetsAllThatIsLeft() {
+        Duration left = start("app.scan.limits-per-check=false").forCheck(Duration.ofSeconds(5));
+
         assertTrue(left.compareTo(Duration.ofSeconds(55)) > 0 && left.compareTo(Duration.ofSeconds(60)) <= 0,
                 "the file's time, not the check's own 5 s: " + left);
     }
 
     @Test
     void aPassedDeadlineLeavesNothing() throws InterruptedException {
-        ScanTime time = ScanTime.shared(Duration.ofNanos(1));
+        ScanTime time = start("app.scan.time-limit=1ns");
         Thread.sleep(2);
 
+        assertTrue(time.isOver());
         assertEquals(Duration.ZERO, time.forCheck(Duration.ofSeconds(20)));
     }
 
     @Test
     void zeroMeansNoLimit() {
-        Duration left = ScanTime.shared(Duration.ZERO).forCheck(Duration.ofSeconds(20));
+        ScanTime time = start("app.scan.limits-per-check=false", "app.scan.time-limit=0s");
+        Duration left = time.forCheck(Duration.ofSeconds(20));
 
+        assertFalse(time.isOver());
         assertTrue(left.compareTo(Duration.ofDays(365)) > 0, left.toString());
         // Still within what OperatorBudget and Tesseract's deadline can hold
-        new OperatorBudget(left);
+        assertFalse(new OperatorBudget(left).isOutOfTime());
     }
 }

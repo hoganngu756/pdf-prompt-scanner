@@ -369,6 +369,8 @@ class ScanCommandTest {
         assertEquals(false, settings.scan().previews());
         // One deadline for the whole file, in place of the server's few seconds per check
         assertEquals(Duration.ofSeconds(300), settings.scan().timeLimit());
+        assertEquals(false, settings.scan().limitsPerCheck());
+        assertEquals(Duration.ZERO, settings.scan().ruleTimeLimit());
     }
 
     @Test

@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class PdfPreviewRendererTest {
 
+    private static final ScanTime TIME = ScanTime.start(TestSettings.with("app.scan.time-limit=0s").scan());
+
     private static final int MAX_RENDERED_PAGES = 5;
 
     private final PdfPreviewRenderer renderer = new PdfPreviewRenderer();
@@ -57,7 +59,7 @@ class PdfPreviewRendererTest {
                 cs.drawImage(PdfScannerServiceTest.oversizedImage(doc), 10, 10, 50, 50);
             }
 
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of(), TIME);
 
             assertEquals(List.of(1), previews.pageNumbers());
         }
@@ -66,7 +68,7 @@ class PdfPreviewRendererTest {
     @Test
     void rendersAtMostFivePagesHoweverManyAreFlagged() throws IOException {
         try (PDDocument doc = documentOf(12, PDRectangle.LETTER)) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, flagAll(12), Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, flagAll(12), Map.of(), TIME);
 
             assertEquals(MAX_RENDERED_PAGES, previews.imagesBase64().size());
             assertEquals(MAX_RENDERED_PAGES, previews.pageNumbers().size());
@@ -79,7 +81,7 @@ class PdfPreviewRendererTest {
         highlights.put(2, List.of(PageMarks.Highlight.of(new PDRectangle(10, 10, 50, 12))));
 
         try (PDDocument doc = documentOf(4, PDRectangle.LETTER)) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, highlights, Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, highlights, Map.of(), TIME);
 
             assertEquals(List.of(3), previews.pageNumbers());
             assertEquals(1, previews.imagesBase64().size());
@@ -89,7 +91,7 @@ class PdfPreviewRendererTest {
     @Test
     void showsTheFirstPageWhenNothingWasFlagged() throws IOException {
         try (PDDocument doc = documentOf(3, PDRectangle.LETTER)) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of(), TIME);
 
             assertEquals(List.of(1), previews.pageNumbers());
         }
@@ -101,7 +103,7 @@ class PdfPreviewRendererTest {
         // rasterise to billions of pixels, so the renderer has to scale down or
         // skip rather than attempt it.
         try (PDDocument doc = documentOf(1, new PDRectangle(14_400, 14_400))) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of(), TIME);
 
             assertNotNull(previews.imagesBase64());
             assertEquals(previews.imagesBase64().size(), previews.pageNumbers().size(),
@@ -131,7 +133,7 @@ class PdfPreviewRendererTest {
         // this page is no longer an overflow: it renders at a minute DPI instead.
         // Skipped or rendered, it must never produce more than the budget allows.
         try (PDDocument doc = documentOf(1, new PDRectangle(Float.MAX_VALUE, Float.MAX_VALUE))) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of(), TIME);
 
             assertEquals(previews.imagesBase64().size(), previews.pageNumbers().size());
             for (String image : previews.imagesBase64()) {
@@ -211,7 +213,7 @@ class PdfPreviewRendererTest {
                         stripper.setSortByPosition(true);
                         stripper.getText(hidden);
                         String image = renderer.render(hidden, stripper.getHiddenText().getHighlightsPerPage(),
-                                stripper.getHiddenText().getRevealedPerPage()).imagesBase64().get(0);
+                                stripper.getHiddenText().getRevealedPerPage(), TIME).imagesBase64().get(0);
                         preview = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(
                                 java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
                     }
@@ -254,7 +256,7 @@ class PdfPreviewRendererTest {
             String image = renderer.render(doc,
                     Map.of(0, List.of(PageMarks.Highlight.of(new PDRectangle(98, 396, 60, 16)))),
                     Map.of(0, List.of(new PageMarks.RevealedGlyph(100, 400, new float[] {1, 0}, new float[] {0, 1},
-                            50, 14, "approve", 0)))).imagesBase64().get(0);
+                            50, 14, "approve", 0))), TIME).imagesBase64().get(0);
             return javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(
                     java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
         }
@@ -290,7 +292,7 @@ class PdfPreviewRendererTest {
             }
             String image = renderer.render(doc,
                     Map.of(0, List.of(PageMarks.Highlight.of(new PDRectangle(98, 398, 60, 14)))),
-                    Map.of(0, glyphs)).imagesBase64().get(0);
+                    Map.of(0, glyphs), TIME).imagesBase64().get(0);
             BufferedImage preview = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(
                     java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
 

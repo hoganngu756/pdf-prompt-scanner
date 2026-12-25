@@ -19,20 +19,24 @@ public record ScannerSettings(@DefaultValue Scan scan, @DefaultValue Ocr ocr,
                               @DefaultValue Ai ai) {
 
     /**
-     * @param timeLimit            one deadline for the whole file, shared by every check, in place of
-     *                             the limits per check; zero for no limit. Null on the server, where each
-     *                             check keeps its own limit so a slow one cannot starve the rest.
+     * @param timeLimit            for the whole file until its pages are read and drawn, so for as long as
+     *                             it holds a scan slot on the server; zero for no limit
+     * @param limitsPerCheck       whether the limits of the single checks apply as well, so a slow check
+     *                             cannot starve the rest
      * @param maxPages             pages a document may have
      * @param textTimeLimit        for extracting the page text of the whole document
      * @param imageSearchTimeLimit for finding images across the document, not counting OCR itself
      * @param appearanceTimeLimit  for reading the text annotations draw
+     * @param ruleTimeLimit        for matching the wording rules, after the pages are read; zero for no limit
      * @param previews             whether flagged pages are drawn for the web app's report
      */
-    public record Scan(Duration timeLimit,
+    public record Scan(@DefaultValue("60s") Duration timeLimit,
+                       @DefaultValue("true") boolean limitsPerCheck,
                        @DefaultValue("50") int maxPages,
                        @DefaultValue("15s") Duration textTimeLimit,
                        @DefaultValue("10s") Duration imageSearchTimeLimit,
                        @DefaultValue("10s") Duration appearanceTimeLimit,
+                       @DefaultValue("20s") Duration ruleTimeLimit,
                        @DefaultValue("true") boolean previews) {}
 
     /**

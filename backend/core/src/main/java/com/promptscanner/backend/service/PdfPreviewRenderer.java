@@ -98,9 +98,9 @@ public class PdfPreviewRenderer {
      *                          the user still sees the document.
      */
     Previews render(PDDocument document, Map<Integer, List<PageMarks.Highlight>> highlightsPerPage,
-                    Map<Integer, List<PageMarks.RevealedGlyph>> revealedPerPage)
+                    Map<Integer, List<PageMarks.RevealedGlyph>> revealedPerPage, ScanTime time)
             throws IOException {
-        return render(document, highlightsPerPage, revealedPerPage, new OperatorBudget(TIME_LIMIT));
+        return render(document, highlightsPerPage, revealedPerPage, new OperatorBudget(time.forCheck(TIME_LIMIT)));
     }
 
     Previews render(PDDocument document, Map<Integer, List<PageMarks.Highlight>> highlightsPerPage,
@@ -268,6 +268,7 @@ public class PdfPreviewRenderer {
                 protected void showFontGlyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
                                              org.apache.pdfbox.pdmodel.font.PDFont font, int code,
                                              org.apache.pdfbox.util.Vector displacement) throws IOException {
+                    budget.chargeGlyph();
                     if (!leftOut.contains(textRenderingMatrix, code)) {
                         super.showFontGlyph(textRenderingMatrix, font, code, displacement);
                     }
@@ -277,6 +278,7 @@ public class PdfPreviewRenderer {
                 protected void showType3Glyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
                                               org.apache.pdfbox.pdmodel.font.PDType3Font font, int code,
                                               org.apache.pdfbox.util.Vector displacement) throws IOException {
+                    budget.chargeGlyph();
                     if (!leftOut.contains(textRenderingMatrix, code)) {
                         super.showType3Glyph(textRenderingMatrix, font, code, displacement);
                     }

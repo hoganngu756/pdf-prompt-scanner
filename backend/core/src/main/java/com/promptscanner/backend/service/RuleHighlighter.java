@@ -4,6 +4,8 @@ import com.promptscanner.backend.util.TextNormalizer;
 
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.text.TextPosition;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -14,15 +16,20 @@ import java.util.regex.Pattern;
 /** Marks the words on the page that a wording rule matched. */
 final class RuleHighlighter {
 
+    private static final Logger log = LoggerFactory.getLogger(RuleHighlighter.class);
+
     private final PageMarks marks;
 
     private final List<Pattern> highlightPatterns;
     private final StringBuilder pageText = new StringBuilder();
     private final List<TextPosition> pageGlyphs = new ArrayList<>();
 
-    RuleHighlighter(List<Pattern> highlightPatterns, PageMarks marks) {
+    private final OperatorBudget budget;
+
+    RuleHighlighter(List<Pattern> highlightPatterns, PageMarks marks, OperatorBudget budget) {
         this.highlightPatterns = highlightPatterns;
         this.marks = marks;
+        this.budget = budget;
     }
 
     void startPage() {
@@ -64,6 +71,9 @@ final class RuleHighlighter {
      * Highlights the glyphs of every whole rule match on the page. Matching single
      * words from the rules instead lit up ordinary prose: "with", "developer", and
      * "modernized" for the "mode" in "developer mode".
+     *
+     * Out of time, the matches found so far are marked. The marks only help a
+     * reader find the words: the rules are checked on the whole text separately.
      */
     void highlightMatches(PDPage page, int pageIndex) {
         String lines = pageText.toString();
@@ -80,13 +90,18 @@ final class RuleHighlighter {
         }
 
         BitSet matched = new BitSet(lines.length());
-        for (String candidate : List.of(lines, new String(joined))) {
-            for (Pattern pattern : highlightPatterns) {
-                Matcher matcher = pattern.matcher(candidate);
-                for (int found = 0; found < PageMarks.MAX_HIGHLIGHTS_PER_PAGE && matcher.find(); found++) {
-                    matched.set(matcher.start(), matcher.end());
+        try {
+            for (String candidate : List.of(lines, new String(joined))) {
+                TimedText timed = new TimedText(candidate, budget::isOutOfTime);
+                for (Pattern pattern : highlightPatterns) {
+                    Matcher matcher = pattern.matcher(timed);
+                    for (int found = 0; found < PageMarks.MAX_HIGHLIGHTS_PER_PAGE && matcher.find(); found++) {
+                        matched.set(matcher.start(), matcher.end());
+                    }
                 }
             }
+        } catch (TimedText.OutOfTime e) {
+            log.warn("Page {}: time ran out before every rule match was marked.", pageIndex + 1);
         }
 
         // One rectangle per matched stretch of a line.

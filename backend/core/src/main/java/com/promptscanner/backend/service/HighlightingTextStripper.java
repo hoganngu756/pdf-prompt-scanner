@@ -143,7 +143,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private record Aside(PathTracker paths, PaintedShapes shapes, int depth) {}
 
     HighlightingTextStripper(List<Pattern> highlightPatterns, OperatorBudget budget) throws IOException {
-        this.highlighter = new RuleHighlighter(highlightPatterns, marks);
+        this.highlighter = new RuleHighlighter(highlightPatterns, marks, budget);
         this.budget = budget;
         addOperator(new SetNonStrokingColor(this));
         // scn sets ICC, spot (Separation) and pattern colours. Without it, a colour
@@ -241,6 +241,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     @Override
     protected void processTextPosition(TextPosition text) {
+        budget.chargeGlyph();
         if (aside != null) {
             // Not read here, but it covers what it is drawn on like any shape
             Shape glyph = coveringInkOf(text);

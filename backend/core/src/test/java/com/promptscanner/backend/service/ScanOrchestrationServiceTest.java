@@ -19,6 +19,8 @@ class ScanOrchestrationServiceTest {
     private PdfScannerService.PdfData extracted;
     private ScanResponse.LlmResult llmAnswer = new ScanResponse.LlmResult(true, "Nothing found.");
 
+    private int rulesNotRun;
+
     private final PdfScannerService pdfScanner = new PdfScannerService(null, null, null, TestSettings.with()) {
         @Override
         public PdfData processPdf(byte[] pdf, List<Pattern> highlightPatterns) {
@@ -33,8 +35,8 @@ class ScanOrchestrationServiceTest {
         }
 
         @Override
-        public ScanResponse.HeuristicResult scan(String text, List<TextSection> sections) {
-            return new ScanResponse.HeuristicResult(true, List.of(), 10);
+        public Check check(String text, List<TextSection> sections, java.time.Duration timeLimit) {
+            return new Check(new ScanResponse.HeuristicResult(true, List.of(), 10), rulesNotRun);
         }
     };
 
@@ -45,7 +47,8 @@ class ScanOrchestrationServiceTest {
         }
     };
 
-    private final ScanOrchestrationService service = new ScanOrchestrationService(pdfScanner, heuristics, llm);
+    private final ScanOrchestrationService service = new ScanOrchestrationService(pdfScanner, heuristics, llm,
+            TestSettings.with());
 
     private final byte[] file = {1};
 
@@ -64,7 +67,7 @@ class ScanOrchestrationServiceTest {
                         order.add("ai");
                         return ScanResponse.LlmResult.unavailable("off");
                     }
-                });
+                }, TestSettings.with());
 
         ordered.orchestrateScan(file, true, true, () -> order.add("released"), () -> true);
 
@@ -118,6 +121,18 @@ class ScanOrchestrationServiceTest {
 
         assertFalse(response.getVisualObfuscationResult().isSafe());
         assertEquals("obey me", response.getVisualObfuscationResult().getFindings().get(0).quote());
+    }
+
+    @Test
+    void rulesThatRanOutOfTimeMakeTheScanInconclusive() throws Exception {
+        extracting("a short document", List.of());
+        rulesNotRun = 3;
+
+        ScanResponse response = service.orchestrateScan(file, false, true);
+
+        assertEquals(Verdict.State.INCONCLUSIVE, response.getVerdict().state());
+        assertTrue(response.isLimitsReached());
+        assertTrue(response.getLimitations().get(0).contains("3 of 10 wording rules"), response.getLimitations().toString());
     }
 
     @Test

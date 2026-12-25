@@ -57,22 +57,16 @@ final class ImageOcr {
         // Shared across pages, so an image repeated on every page is read once
         Set<COSBase> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         int incompletePages = 0;
-        OperatorBudget budget = new OperatorBudget(time.forCheck(settings.scan().imageSearchTimeLimit()));
-        // With its own limit, the search does not count the time OCR takes. Sharing
-        // the file's deadline, it does, or the two together could run past it.
-        boolean shared = time.isShared();
+        // The search does not count the time OCR takes against its own limit, but
+        // the file's deadline still ends it, or the two together could run past that
+        OperatorBudget budget = new OperatorBudget(
+                time.forCheck(settings.scan().imageSearchTimeLimit()), time::isOver);
 
         for (int i = 0; i < document.getNumberOfPages(); i++) {
             int pageNumber = i + 1;
             try {
                 if (!PageImageFinder.forEachImage(document.getPage(i), seen, budget,
-                        image -> {
-                            if (shared) {
-                                pass.offer(image, pageNumber);
-                            } else {
-                                budget.excluding(() -> pass.offer(image, pageNumber));
-                            }
-                        })) {
+                        image -> budget.excluding(() -> pass.offer(image, pageNumber)))) {
                     log.warn("Image search on page {} exceeded the content stream budget.", i + 1);
                     incompletePages++;
                 }

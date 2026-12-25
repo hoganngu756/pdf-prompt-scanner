@@ -139,6 +139,6 @@ CI runs both test suites, a type check, a production build, a check of the built
 | `ALLOWED_ORIGINS` | localhost and the Vercel URL | Sites allowed to call the API |
 | `VITE_API_BASE_URL` | `http://localhost:8080/api` | Frontend's pointer to the backend |
 
-The web server also limits each IP to 10 scans per minute, and rejects password-protected PDFs. Once an AI limit is reached, scans still run without AI analysis and come back Inconclusive; the limits renew at midnight Pacific time, with Google's quota. `0` turns a limit off.
+The web server also limits each IP to 10 scans per minute, and rejects password-protected PDFs. A file still being read after 60 seconds comes back with what was found by then, marked as not fully examined. Once an AI limit is reached, scans still run without AI analysis and come back Inconclusive; the limits renew at midnight Pacific time, with Google's quota. `0` turns a limit off.
 
 Built with React, TypeScript and Vite on Vercel, and Java 21, Spring Boot 4, PDFBox and Tesseract on Render (Docker).

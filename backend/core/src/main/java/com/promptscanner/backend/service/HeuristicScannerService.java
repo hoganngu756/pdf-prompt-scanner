@@ -8,10 +8,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -90,6 +93,19 @@ public class HeuristicScannerService {
      *                 say where a rule matched. Detection runs on {@code text}.
      */
     public ScanResponse.HeuristicResult scan(String text, List<TextSection> sections) {
+        return check(text, sections, Duration.ZERO).result();
+    }
+
+    /** @param rulesNotRun rules left, wholly or partly, unchecked when time ran out */
+    public record Check(ScanResponse.HeuristicResult result, int rulesNotRun) {}
+
+    /**
+     * @param timeLimit for all the rules together, after which those left are not
+     *                  checked; zero for no limit
+     */
+    public Check check(String text, List<TextSection> sections, Duration timeLimit) {
+        Instant deadline = Instant.now().plus(ScanTime.orUnlimited(timeLimit));
+        BooleanSupplier outOfTime = () -> !Instant.now().isBefore(deadline);
         List<Finding> flags = new ArrayList<>();
         List<HeuristicRuleProperties.Rule> rules = ruleProperties.getRules();
 
@@ -99,11 +115,11 @@ public class HeuristicScannerService {
             log.warn("Heuristic scan requested but no rules are configured; reporting as not safe.");
             flags.add(Finding.of("Heuristic engine has no rules configured — this document was not "
                     + "checked. Add rules to heuristic-rules.yml and restart."));
-            return new ScanResponse.HeuristicResult(false, flags, 0);
+            return new Check(new ScanResponse.HeuristicResult(false, flags, 0), 0);
         }
 
         if (text == null || text.trim().isEmpty()) {
-            return new ScanResponse.HeuristicResult(true, flags, rules.size());
+            return new Check(new ScanResponse.HeuristicResult(true, flags, rules.size()), 0);
         }
 
         // Fold homoglyphs, compatibility forms, accents and zero-width padding so a
@@ -111,18 +127,22 @@ public class HeuristicScannerService {
         String normalizedText = TextNormalizer.normalize(text);
         String unwrappedRaw = unwrap(text);
         String unwrapped = unwrap(normalizedText);
-        Locator locator = new Locator(sections, normalizedText, unwrapped);
+        Locator locator = new Locator(sections, normalizedText, unwrapped, outOfTime);
         java.util.Set<String> reported = new java.util.HashSet<>();
 
-        for (HeuristicRuleProperties.Rule rule : rules) {
+        int rulesNotRun = 0;
+        for (int i = 0; i < rules.size(); i++) {
+            HeuristicRuleProperties.Rule rule = rules.get(i);
+            boolean found = false;
             try {
                 Pattern pattern = patternFor(rule);
 
-                if (found(pattern, normalizedText, unwrapped)) {
+                found = found(pattern, normalizedText, unwrapped, outOfTime);
+                if (found) {
                     String matchType = rule.isRegex() ? "regex pattern" : "phrase";
                     // If the raw text didn't match, the phrase was actively disguised --
                     // worth saying so, since that is itself evidence of intent.
-                    boolean neededUnmasking = !found(pattern, text, unwrappedRaw);
+                    boolean neededUnmasking = !found(pattern, text, unwrappedRaw, outOfTime);
                     Match where = locator.locate(pattern);
                     // Overlapping rules ("ignore all previous instructions" and the
                     // general override pattern) find the same words; report them once.
@@ -136,11 +156,19 @@ public class HeuristicScannerService {
             } catch (PatternSyntaxException e) {
                 // A bad regex is a config error caught at boot, but stay resilient
                 log.warn("Skipped invalid regex rule '{}': {}", rule.getPhrase(), e.getMessage());
+            } catch (TimedText.OutOfTime e) {
+                // A match counts even when there was no time left to say where it is
+                if (found) {
+                    flags.add(Finding.of("Detected suspicious " + (rule.isRegex() ? "regex pattern" : "phrase")));
+                }
+                rulesNotRun = rules.size() - i - (found ? 1 : 0);
+                log.warn("Time ran out with {} of {} rules not fully checked.", rulesNotRun, rules.size());
+                break;
             }
         }
 
         boolean isSafe = flags.isEmpty();
-        return new ScanResponse.HeuristicResult(isSafe, flags, rules.size());
+        return new Check(new ScanResponse.HeuristicResult(isSafe, flags, rules.size()), rulesNotRun);
     }
 
     /** Where a rule matched: the place, the words around it, and the words themselves. */
@@ -163,13 +191,16 @@ public class HeuristicScannerService {
         private final String[] unwrapped;
         private final String wholeText;
         private final String wholeUnwrapped;
+        private final BooleanSupplier outOfTime;
 
-        Locator(List<TextSection> sections, String wholeText, String wholeUnwrapped) {
+        Locator(List<TextSection> sections, String wholeText, String wholeUnwrapped,
+                BooleanSupplier outOfTime) {
             this.sections = sections;
             this.normalized = new String[sections.size()];
             this.unwrapped = new String[sections.size()];
             this.wholeText = wholeText;
             this.wholeUnwrapped = wholeUnwrapped;
+            this.outOfTime = outOfTime;
         }
 
         Match locate(Pattern pattern) {
@@ -202,9 +233,9 @@ public class HeuristicScannerService {
                     first.excerpt(), first.matched());
         }
 
-        private static Match match(Pattern pattern, String text, String unwrapped, String location) {
+        private Match match(Pattern pattern, String text, String unwrapped, String location) {
             for (String candidate : new String[] {text, unwrapped}) {
-                Matcher m = pattern.matcher(candidate);
+                Matcher m = pattern.matcher(new TimedText(candidate, outOfTime));
                 if (m.find()) {
                     return new Match(location, excerpt(candidate, m.start(), m.end()),
                             shorten(collapse(candidate.substring(m.start(), m.end())), MAX_MATCH_CHARS));
@@ -296,8 +327,9 @@ public class HeuristicScannerService {
      * also tried with wrapped lines joined. The text as extracted is still tried
      * first, for rules that depend on where a line starts.
      */
-    private static boolean found(Pattern pattern, String text, String unwrapped) {
-        return pattern.matcher(text).find() || pattern.matcher(unwrapped).find();
+    private static boolean found(Pattern pattern, String text, String unwrapped, BooleanSupplier outOfTime) {
+        return pattern.matcher(new TimedText(text, outOfTime)).find()
+                || pattern.matcher(new TimedText(unwrapped, outOfTime)).find();
     }
 
     /** The rules as compiled, so previews highlight exactly what the scan matches. */

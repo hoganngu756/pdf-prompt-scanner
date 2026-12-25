@@ -10,7 +10,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.time.Duration;
 import java.util.regex.Pattern;
 import java.util.ArrayList;
 import java.util.List;
@@ -87,8 +86,7 @@ public class PdfScannerService {
     public PdfData processPdf(byte[] pdf, List<Pattern> highlightPatterns) throws IOException {
         try (PDDocument document = load(pdf)) {
             refuseIfTooLong(document);
-            Duration forFile = settings.scan().timeLimit();
-            ScanTime time = forFile == null ? ScanTime.perCheck() : ScanTime.shared(forFile);
+            ScanTime time = ScanTime.start(settings.scan());
             ScanGaps gaps = new ScanGaps();
             StringBuilder text = new StringBuilder();
             List<TextSection> sections = new ArrayList<>();
@@ -114,7 +112,8 @@ public class PdfScannerService {
             }
 
             PdfPreviewRenderer.Previews previews = settings.scan().previews()
-                    ? previewRenderer.render(document, hiddenText.getHighlightsPerPage(), hiddenText.getRevealedPerPage())
+                    ? previewRenderer.render(document, hiddenText.getHighlightsPerPage(),
+                            hiddenText.getRevealedPerPage(), time)
                     : new PdfPreviewRenderer.Previews(List.of(), List.of());
 
             return new PdfData(text.toString(), previews.imagesBase64(), hiddenText.getFindings(),

@@ -1,5 +1,6 @@
 package com.promptscanner.backend.service;
 
+import com.promptscanner.backend.config.ScannerSettings;
 import com.promptscanner.backend.dto.Finding;
 import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.util.TagCharacters;
@@ -29,13 +30,16 @@ public class ScanOrchestrationService {
     private final PdfScannerService pdfScannerService;
     private final HeuristicScannerService heuristicScannerService;
     private final LlmScannerService llmScannerService;
+    private final ScannerSettings settings;
 
     public ScanOrchestrationService(PdfScannerService pdfScannerService,
                                     HeuristicScannerService heuristicScannerService,
-                                    LlmScannerService llmScannerService) {
+                                    LlmScannerService llmScannerService,
+                                    ScannerSettings settings) {
         this.pdfScannerService = pdfScannerService;
         this.heuristicScannerService = heuristicScannerService;
         this.llmScannerService = llmScannerService;
+        this.settings = settings;
     }
 
     public ScanResponse orchestrateScan(byte[] pdf, boolean useLLM, boolean useHeuristics) throws IOException {
@@ -73,6 +77,7 @@ public class ScanOrchestrationService {
         response.setPreviewImagesBase64(pdfData.previewImagesBase64());
         response.setPreviewPageNumbers(pdfData.previewPageNumbers());
         List<String> limitations = new ArrayList<>(pdfData.limitations());
+        boolean limitsReached = pdfData.limitsReached();
 
         // Visual obfuscation
         List<Finding> voFindings = new ArrayList<>(pdfData.visualObfuscationFindings());
@@ -94,8 +99,14 @@ public class ScanOrchestrationService {
                 sections.add(new TextSection("Invisible Unicode tag characters", tags.hidden()));
             }
             sections.addAll(pdfData.textSections());
-            ScanResponse.HeuristicResult hResult = heuristicScannerService.scan(extractedText, sections);
-            response.setHeuristicResult(hResult);
+            HeuristicScannerService.Check rules = heuristicScannerService.check(
+                    extractedText, sections, settings.scan().ruleTimeLimit());
+            response.setHeuristicResult(rules.result());
+            if (rules.rulesNotRun() > 0) {
+                limitsReached = true;
+                limitations.add(String.format("Time ran out before %,d of %,d wording rules were checked against "
+                        + "all of the text.", rules.rulesNotRun(), rules.result().getActiveRuleCount()));
+            }
         }
 
         if (useLLM) {
@@ -110,7 +121,7 @@ public class ScanOrchestrationService {
         }
 
         response.setLimitations(limitations);
-        response.setLimitsReached(pdfData.limitsReached());
+        response.setLimitsReached(limitsReached);
         response.setVerdict(Verdicts.decide(response));
 
         log.info("Scan {} complete | verdict: {}", scanId, response.getVerdict().state().json());
