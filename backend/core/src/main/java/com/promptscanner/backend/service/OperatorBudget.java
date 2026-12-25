@@ -25,12 +25,18 @@ final class OperatorBudget {
     static final int MAX_OPERATORS_PER_PAGE = 2_000_000;
 
     /**
+     * Pixels in all the pictures being drawn at once, one within another, before
+     * they reach the page: four pages' worth, at 4 bytes each.
+     */
+    static final long MAX_PIXELS_HELD = 16_000_000;
+
+    /**
      * Thrown when the budget is spent. Deliberately unchecked: PDFBox catches an
      * IOException raised while drawing a form, logs it and carries on, which
      * would swallow the signal and let a page report itself as fully processed.
      */
     static final class Exceeded extends RuntimeException {
-        private Exceeded() {
+        Exceeded() {
             super("content stream budget exceeded");
         }
     }
@@ -47,6 +53,7 @@ final class OperatorBudget {
     private final BooleanSupplier fileOutOfTime;
     private long startedAt;
     private int operators;
+    private long pixelsHeld;
     private int glyphs;
     private int colours;
 
@@ -76,6 +83,19 @@ final class OperatorBudget {
     /** Resets the per-page count. Time already spent stays spent. */
     void startPage() {
         operators = 0;
+        pixelsHeld = 0;
+    }
+
+    /** Accounts for a picture kept in memory until {@link #release} is called with the same size. */
+    void hold(long pixels) {
+        pixelsHeld += pixels;
+        if (pixelsHeld > MAX_PIXELS_HELD) {
+            throw new Exceeded();
+        }
+    }
+
+    void release(long pixels) {
+        pixelsHeld -= pixels;
     }
 
     /** Accounts for one operator. */

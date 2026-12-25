@@ -39,62 +39,86 @@ public final class BoundedStreams {
      * was cut.
      */
     public static byte[] readDecoded(COSStream stream, int maxBytes) throws IOException {
-        byte[] data;
-        // The raw bytes are part of the upload, so they are already bounded by it.
-        try (InputStream raw = stream.createRawInputStream()) {
-            data = raw.readAllBytes();
-        }
         List<COSName> filters = new PDStream(stream).getFilters();
-        if (filters.isEmpty()) {
-            return data.length <= maxBytes ? data : Arrays.copyOf(data, maxBytes);
-        }
+        byte[] data = raw(stream);
         for (int i = 0; i < filters.size(); i++) {
-            Filter filter = FilterFactory.INSTANCE.getFilter(filters.get(i));
-            LimitedSink sink = new LimitedSink(maxBytes);
-            try (InputStream in = new ByteArrayInputStream(data)) {
-                filter.decode(in, sink, stream, i);
-            } catch (IOException e) {
-                // Hitting the limit is the point, not a failure: the prefix
-                // collected so far is exactly what was asked for. A decoder may
-                // wrap the exception, so the sink's own flag is what is trusted.
-                if (!sink.limitReached) {
-                    throw e;
-                }
+            LimitedSink sink = new LimitedSink(maxBytes, true);
+            decode(stream, filters.get(i), i, data, sink);
+            data = sink.toByteArray();
+        }
+        return data.length <= maxBytes ? data : Arrays.copyOf(data, maxBytes);
+    }
+
+    /**
+     * How many bytes {@code stream} decodes to, worked out without keeping them, or
+     * {@code maxBytes + 1} for any number above {@code maxBytes}.
+     */
+    public static int decodedSize(COSStream stream, int maxBytes) throws IOException {
+        List<COSName> filters = new PDStream(stream).getFilters();
+        byte[] data = raw(stream);
+        for (int i = 0; i < filters.size(); i++) {
+            boolean last = i == filters.size() - 1;
+            LimitedSink sink = new LimitedSink(maxBytes, !last);
+            decode(stream, filters.get(i), i, data, sink);
+            if (last || sink.limitReached) {
+                return sink.limitReached ? maxBytes + 1 : sink.size;
             }
             data = sink.toByteArray();
         }
-        return data;
+        return Math.min(data.length, maxBytes + 1);
     }
 
-    /** Collects output up to a limit, then refuses more so the decoder stops. */
+    /** The bytes as they are in the file. They are part of the upload, so already bounded by it. */
+    private static byte[] raw(COSStream stream) throws IOException {
+        try (InputStream raw = stream.createRawInputStream()) {
+            return raw.readAllBytes();
+        }
+    }
+
+    private static void decode(COSStream stream, COSName name, int index, byte[] data, LimitedSink sink)
+            throws IOException {
+        Filter filter = FilterFactory.INSTANCE.getFilter(name);
+        try (InputStream in = new ByteArrayInputStream(data)) {
+            filter.decode(in, sink, stream, index);
+        } catch (IOException e) {
+            // Hitting the limit is the point, not a failure: the prefix
+            // collected so far is exactly what was asked for. A decoder may
+            // wrap the exception, so the sink's own flag is what is trusted.
+            if (!sink.limitReached) {
+                throw e;
+            }
+        }
+    }
+
+    /** Takes output up to a limit, then refuses more so the decoder stops. */
     private static final class LimitedSink extends OutputStream {
-        private final ByteArrayOutputStream buffer;
+        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         private final int limit;
+        private final boolean keep;
+        private int size;
         boolean limitReached;
 
-        LimitedSink(int limit) {
+        LimitedSink(int limit, boolean keep) {
             this.limit = limit;
-            this.buffer = new ByteArrayOutputStream(Math.min(limit, 8192));
+            this.keep = keep;
         }
 
         @Override
         public void write(int b) throws IOException {
-            if (buffer.size() >= limit) {
-                limitReached = true;
-                throw new IOException("decoded size limit reached");
-            }
-            buffer.write(b);
+            write(new byte[] {(byte) b}, 0, 1);
         }
 
         @Override
         public void write(byte[] b, int off, int len) throws IOException {
-            int room = limit - buffer.size();
-            if (len > room) {
-                buffer.write(b, off, room);
+            int taken = Math.min(len, limit - size);
+            if (keep) {
+                buffer.write(b, off, taken);
+            }
+            size += taken;
+            if (taken < len) {
                 limitReached = true;
                 throw new IOException("decoded size limit reached");
             }
-            buffer.write(b, off, len);
         }
 
         byte[] toByteArray() {

@@ -100,4 +100,33 @@ public class BoundedStreamsTest {
 
         assertThrows(IOException.class, () -> BoundedStreams.readDecoded(stream, 100));
     }
+
+    @Test
+    void measuresAStreamWithoutKeepingIt() throws IOException {
+        COSStream stream = deflatedRun(30, (byte) 0);
+        long before = allocatedBytes();
+
+        assertEquals(30 << 20, BoundedStreams.decodedSize(stream, 40 << 20));
+        assertEquals((10 << 20) + 1, BoundedStreams.decodedSize(stream, 10 << 20));
+        assertTrue(allocatedBytes() - before < 10 << 20);
+    }
+
+    @Test
+    void theLimitOnUnpackingCoversEveryFilterPdfBoxHas() throws Exception {
+        UnpackLimit.install();
+        UnpackLimit.startScan();
+        COSStream small = deflatedRun(20, (byte) 0);
+        COSStream big = deflatedRun(60, (byte) 0);
+
+        assertEquals(20 << 20, small.createInputStream().readAllBytes().length);
+        assertFalse(UnpackLimit.wasReached());
+        assertThrows(IOException.class, big::createInputStream);
+        assertTrue(UnpackLimit.wasReached());
+        for (String name : new String[] {"FlateDecode", "LZWDecode", "ASCIIHexDecode", "ASCII85Decode",
+                "RunLengthDecode", "CCITTFaxDecode", "DCTDecode", "JPXDecode", "JBIG2Decode", "Crypt"}) {
+            assertEquals("Limited", org.apache.pdfbox.filter.FilterFactory.INSTANCE
+                    .getFilter(name).getClass().getSimpleName(), name);
+        }
+        UnpackLimit.startScan();
+    }
 }

@@ -13,11 +13,14 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.graphics.color.PDColor;
 import org.apache.pdfbox.pdmodel.graphics.color.PDPattern;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
+import org.apache.pdfbox.pdmodel.graphics.form.PDTransparencyGroup;
 import org.apache.pdfbox.pdmodel.graphics.pattern.PDShadingPattern;
+import org.apache.pdfbox.pdmodel.graphics.pattern.PDTilingPattern;
 import org.apache.pdfbox.pdmodel.graphics.shading.PDShading;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.rendering.PageDrawer;
 import org.apache.pdfbox.rendering.PageDrawerParameters;
+import org.apache.pdfbox.util.Matrix;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,6 +29,7 @@ import javax.imageio.ImageIO;
 import java.awt.Graphics2D;
 import java.awt.Paint;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -62,6 +66,9 @@ public class PdfPreviewRenderer {
 
     /** Cap on how many pages are rendered per scan, whatever the document size. */
     private static final int MAX_RENDERED_PAGES = 5;
+
+    /** Points along each side that PDFBox cuts an oversized tile of a pattern to. */
+    private static final double MAX_TILE_EDGE = 3000;
 
     /** Time allowed for rendering all of one document's previews. */
     private static final Duration TIME_LIMIT = Duration.ofSeconds(10);
@@ -204,7 +211,7 @@ public class PdfPreviewRenderer {
             }
         }
 
-        boolean contains(org.apache.pdfbox.util.Matrix at, int code) {
+        boolean contains(Matrix at, int code) {
             return !places.isEmpty() && places.contains(new Place(code,
                     Math.round(at.getTranslateX() * PLACES_PER_POINT), Math.round(at.getTranslateY() * PLACES_PER_POINT)));
         }
@@ -277,7 +284,7 @@ public class PdfPreviewRenderer {
                 }
 
                 @Override
-                protected void showFontGlyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
+                protected void showFontGlyph(Matrix textRenderingMatrix,
                                              org.apache.pdfbox.pdmodel.font.PDFont font, int code,
                                              org.apache.pdfbox.util.Vector displacement) throws IOException {
                     budget.chargeGlyph();
@@ -287,7 +294,7 @@ public class PdfPreviewRenderer {
                 }
 
                 @Override
-                protected void showType3Glyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
+                protected void showType3Glyph(Matrix textRenderingMatrix,
                                               org.apache.pdfbox.pdmodel.font.PDType3Font font, int code,
                                               org.apache.pdfbox.util.Vector displacement) throws IOException {
                     budget.chargeGlyph();
@@ -300,6 +307,7 @@ public class PdfPreviewRenderer {
                 public void shadingFill(COSName shadingName) throws IOException {
                     PDShading shading = super.getResources().getShading(shadingName);
                     if (shading != null) {
+                        checkMesh(shading, getGraphicsState().getCurrentTransformationMatrix());
                         TimedColorSpace.limit(shading, budget);
                         shadingToFill = holding(shading, shadingName);
                     }
@@ -329,11 +337,71 @@ public class PdfPreviewRenderer {
                             && patterns.getPattern(color) instanceof PDShadingPattern pattern
                             && pattern.getShading() != null) {
                         PDShading shading = pattern.getShading();
+                        Matrix toPage = Matrix.concatenate(getInitialMatrix(), pattern.getMatrix());
+                        checkMesh(shading, toPage);
                         TimedColorSpace.limit(shading, budget);
-                        return shading.toPaint(org.apache.pdfbox.util.Matrix.concatenate(
-                                getInitialMatrix(), pattern.getMatrix()));
+                        return shading.toPaint(toPage);
                     }
-                    return super.getPaint(color);
+                    long tile = color.getColorSpace() instanceof PDPattern patterns
+                            && patterns.getPattern(color) instanceof PDTilingPattern tiling ? pixelsOf(tiling) : 0;
+                    budget.hold(tile);
+                    try {
+                        return super.getPaint(color);
+                    } finally {
+                        budget.release(tile);
+                    }
+                }
+
+                /** Of the picture PDFBox makes of one tile, before any of it is painted. */
+                private long pixelsOf(PDTilingPattern tiling) {
+                    PDRectangle box = tiling.getBBox();
+                    if (box == null) {
+                        return 0;
+                    }
+                    Matrix toPage = Matrix.concatenate(getInitialMatrix(), tiling.getMatrix());
+                    double width = Math.abs((tiling.getXStep() == 0 ? box.getWidth() : tiling.getXStep())
+                            * (double) toPage.getScalingFactorX());
+                    double height = Math.abs((tiling.getYStep() == 0 ? box.getHeight() : tiling.getYStep())
+                            * (double) toPage.getScalingFactorY());
+                    if (width * height > MAX_TILE_EDGE * MAX_TILE_EDGE) {
+                        width = Math.min(MAX_TILE_EDGE, width);
+                        height = Math.min(MAX_TILE_EDGE, height);
+                    }
+                    return (long) (width * height * pixelsPerPoint() * pixelsPerPoint());
+                }
+
+                private void checkMesh(PDShading shading, Matrix toPage) throws IOException {
+                    if (MeshCost.exceeds(shading, toPage, pixelsPerPoint())) {
+                        throw new OperatorBudget.Exceeded();
+                    }
+                }
+
+                private double pixelsPerPoint() {
+                    return Math.sqrt(Math.abs(pageToImage.getDeterminant()));
+                }
+
+                /** A group, or a soft mask, is drawn on a picture of its own first. */
+                @Override
+                protected void processTransparencyGroup(PDTransparencyGroup group) throws IOException {
+                    long pixels = pixelsOf(group);
+                    budget.hold(pixels);
+                    try {
+                        super.processTransparencyGroup(group);
+                    } finally {
+                        budget.release(pixels);
+                    }
+                }
+
+                private long pixelsOf(PDTransparencyGroup group) {
+                    PDRectangle box = group.getBBox();
+                    if (box == null) {
+                        return 0;
+                    }
+                    Rectangle2D shown = box.transform(Matrix.concatenate(
+                            getGraphicsState().getCurrentTransformationMatrix(), group.getMatrix())).getBounds2D()
+                            .createIntersection(getGraphicsState().getCurrentClippingPath().getBounds2D());
+                    return shown.isEmpty() ? 0
+                            : (long) (shown.getWidth() * shown.getHeight() * pixelsPerPoint() * pixelsPerPoint());
                 }
 
                 @Override

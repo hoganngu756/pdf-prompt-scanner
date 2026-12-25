@@ -1,5 +1,6 @@
 package com.promptscanner.backend.service;
 
+import com.promptscanner.backend.util.BoundedStreams;
 import org.apache.pdfbox.cos.COSArray;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDictionary;
@@ -9,20 +10,13 @@ import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.cos.COSObject;
 import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.PDPage;
-import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.graphics.color.PDColorSpace;
 import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceN;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
-import java.util.Collections;
-import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -65,16 +59,14 @@ final class ColourFormulas {
 
     private static final int MAX_PROGRAM_BYTES = 1 << 20;
 
+    /** Entries in one table, as PDFBox makes room for all that it declares. Real ones reach about 100,000. */
+    private static final long MAX_SAMPLES = 1_000_000;
+
     private static final COSName FUNCTIONS = COSName.getPDFName("Functions");
     private static final COSName TR2 = COSName.getPDFName("TR2");
 
-    private final BooleanSupplier outOfTime;
     private final Map<COSBase, Long> costs = new IdentityHashMap<>();
     private int removed;
-
-    private ColourFormulas(BooleanSupplier outOfTime) {
-        this.outOfTime = outOfTime;
-    }
 
     /**
      * Replaces every formula in the document that is over the limit.
@@ -83,62 +75,21 @@ final class ColourFormulas {
      * @return how many were replaced. The colours they gave are then unknown.
      */
     static int removeCostly(PDDocument document, BooleanSupplier outOfTime) {
-        ColourFormulas formulas = new ColourFormulas(outOfTime);
-        formulas.searchPages(document);
+        ColourFormulas formulas = new ColourFormulas();
+        DrawnObjects.forEach(document, outOfTime, formulas::check);
         return formulas.removed;
-    }
-
-    /** Everything drawn is reached from a page's resources, its annotations or the form's defaults. */
-    private void searchPages(PDDocument document) {
-        Set<COSBase> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        Deque<COSBase> pending = new ArrayDeque<>();
-        COSDictionary form = document.getDocumentCatalog().getCOSObject().getCOSDictionary(COSName.ACRO_FORM);
-        if (form != null) {
-            push(pending, form.getItem(COSName.DR));
-        }
-        search(seen, pending);
-        for (PDPage page : document.getPages()) {
-            if (outOfTime.getAsBoolean()) {
-                return;
-            }
-            PDResources resources = page.getResources();
-            if (resources != null) {
-                push(pending, resources.getCOSObject());
-            }
-            push(pending, page.getCOSObject().getItem(COSName.GROUP));
-            push(pending, page.getCOSObject().getItem(COSName.ANNOTS));
-            search(seen, pending);
-        }
-    }
-
-    private void search(Set<COSBase> seen, Deque<COSBase> pending) {
-        while (!pending.isEmpty() && !outOfTime.getAsBoolean()) {
-            COSBase item = pending.pop();
-            if (!seen.add(item)) {
-                continue;
-            }
-            if (item instanceof COSArray array) {
-                if (isColourSpace(array)) {
-                    costOfColourSpace(array, 0);
-                }
-                array.forEach(child -> push(pending, child));
-            } else if (item instanceof COSDictionary dictionary) {
-                check(dictionary);
-                dictionary.getValues().forEach(child -> push(pending, child));
-            }
-        }
-        pending.clear();
-    }
-
-    private static void push(Deque<COSBase> pending, COSBase item) {
-        COSBase resolved = resolve(item);
-        if (resolved instanceof COSArray || resolved instanceof COSDictionary) {
-            pending.push(resolved);
-        }
     }
 
     private static COSBase resolve(COSBase item) {
         return item instanceof COSObject reference ? reference.getObject() : item;
+    }
+
+    private void check(COSBase item) {
+        if (item instanceof COSArray array && isColourSpace(array)) {
+            costOfColourSpace(array, 0);
+        } else if (item instanceof COSDictionary dictionary) {
+            check(dictionary);
+        }
     }
 
     private void check(COSDictionary dictionary) {
@@ -274,7 +225,7 @@ final class ColourFormulas {
         long inputs = pairs(function, COSName.DOMAIN);
         long outputs = pairs(function, COSName.RANGE);
         long cost = switch (function.getInt(COSName.FUNCTION_TYPE)) {
-            case 0 -> inputs > 30 ? TOO_MANY : add((inputs + outputs) * lists, (1L << inputs) * (inputs + lists));
+            case 0 -> inputs > 30 || samples(function) > MAX_SAMPLES ? TOO_MANY : add((inputs + outputs) * lists, (1L << inputs) * (inputs + lists));
             case 3 -> add(3 * lists, costOfParts(function, depth + 1));
             case 4 -> add((inputs + outputs) * lists, costOfProgram(function, (int) Math.min(inputs, MAX_STEPS)));
             default -> lists;
@@ -285,6 +236,15 @@ final class ColourFormulas {
             return 1;
         }
         return cost;
+    }
+
+    private static long samples(COSDictionary function) {
+        COSArray sizes = function.getCOSArray(COSName.SIZE);
+        long samples = 1;
+        for (int i = 0; sizes != null && i < sizes.size() && samples <= MAX_SAMPLES; i++) {
+            samples *= Math.max(1, sizes.getInt(i));
+        }
+        return samples;
     }
 
     private long costOfParts(COSDictionary function, int depth) {
@@ -300,8 +260,8 @@ final class ColourFormulas {
         if (!(function instanceof COSStream stream)) {
             return 1;
         }
-        try (InputStream in = stream.createInputStream()) {
-            byte[] program = in.readNBytes(MAX_PROGRAM_BYTES + 1);
+        try {
+            byte[] program = BoundedStreams.readDecoded(stream, MAX_PROGRAM_BYTES + 1);
             return program.length > MAX_PROGRAM_BYTES ? TOO_MANY
                     : CalculatorCost.of(new String(program, StandardCharsets.ISO_8859_1), inputs)
                             .orElse(TOO_MANY);
@@ -346,7 +306,7 @@ final class ColourFormulas {
      */
     static long stepsPerColour(PDColorSpace space) {
         return space instanceof PDDeviceN
-                ? new ColourFormulas(() -> false).costOfColourSpace(space.getCOSObject(), 0) : 0;
+                ? new ColourFormulas().costOfColourSpace(space.getCOSObject(), 0) : 0;
     }
 
     private static long add(long a, long b) {

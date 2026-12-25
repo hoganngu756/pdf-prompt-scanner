@@ -93,6 +93,9 @@ class ColourFormulasTest {
                         ("/C cs " + "0.5 ".repeat(20) + "scn 0 0 9 9 re f ").repeat(50),
                         stream("/FunctionType 0/BitsPerSample 8/Domain[" + "0 1 ".repeat(20) + "]/Range[0 1 0 1 0 1]/Size["
                                 + "2 ".repeat(20) + "]", "x"))),
+                arguments("a table far larger than its data", pdf("/ColorSpace<</C[/DeviceN[/a/b/c]/DeviceRGB 5 0 R]>>",
+                        "/C cs 0.5 0.5 0.5 scn 0 0 9 9 re f", stream("/FunctionType 0/BitsPerSample 8"
+                                + "/Domain[0 1 0 1 0 1]/Range[0 1 0 1 0 1]/Size[400 400 400]", "x"))),
                 arguments("spot colours made of spot colours", pdf("/ColorSpace<</C 5 0 R>>",
                         "/C cs " + "0.5 ".repeat(10) + "scn", nested)),
                 arguments("a function that contains itself", pdf(SPOT, "/C cs 0.5 scn",

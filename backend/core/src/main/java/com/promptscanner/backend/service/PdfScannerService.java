@@ -2,6 +2,7 @@ package com.promptscanner.backend.service;
 
 import com.promptscanner.backend.config.ScannerSettings;
 import com.promptscanner.backend.dto.Finding;
+import com.promptscanner.backend.util.UnpackLimit;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
@@ -58,6 +59,7 @@ public class PdfScannerService {
         this.hiddenLineCheck = new HiddenLineCheck(previewRenderer, reader, settings);
         this.imageOcr = new ImageOcr(reader, settings);
         this.settings = settings;
+        UnpackLimit.install();
     }
 
     public record PdfData(
@@ -84,10 +86,27 @@ public class PdfScannerService {
      * @param highlightPatterns what to highlight in the rendered previews.
      */
     public PdfData processPdf(byte[] pdf, List<Pattern> highlightPatterns) throws IOException {
+        UnpackLimit.startScan();
+        try {
+            return readDocument(pdf, highlightPatterns);
+        } catch (OutOfMemoryError e) {
+            // What the limits below did not foresee. Everything the scan held is free again by now.
+            log.warn("Ran out of memory on a {} byte file, at {}", pdf.length,
+                    e.getStackTrace().length == 0 ? "an unknown place" : e.getStackTrace()[0]);
+            throw new ScanLimitException("This PDF needs more memory to scan than is available here.");
+        }
+    }
+
+    private PdfData readDocument(byte[] pdf, List<Pattern> highlightPatterns) throws IOException {
         try (PDDocument document = load(pdf)) {
             refuseIfTooLong(document);
             ScanTime time = ScanTime.start(settings.scan());
             ScanGaps gaps = new ScanGaps();
+            // First, as anything below may use what this takes out
+            int emptied = HeavyStreams.empty(document, time::isOver);
+            if (emptied > 0) {
+                log.warn("Emptied {} streams: too much memory needed to use them.", emptied);
+            }
             // Before anything needs a colour, which every check below may
             int removed = ColourFormulas.removeCostly(document, time::isOver);
             if (removed > 0) {
@@ -123,6 +142,10 @@ public class PdfScannerService {
                             hiddenText.getRevealedPerPage(), time)
                     : new PdfPreviewRenderer.Previews(List.of(), List.of());
 
+            // Last, as things are unpacked all the way through
+            if (emptied > 0 || UnpackLimit.wasReached()) {
+                gaps.add("Some of this file's content would take too much memory to read, so it was left out.");
+            }
             return new PdfData(text.toString(), previews.imagesBase64(), hiddenText.getFindings(),
                     structure.findings(), previews.pageNumbers(), gaps.limitations(), sections,
                     gaps.limitsReached() || ocr.limitsReached());
@@ -217,6 +240,10 @@ public class PdfScannerService {
                     "This PDF is password-protected. Remove the password and upload it again.");
         } catch (IOException e) {
             log.info("Rejected an upload PDFBox could not parse: {}", e.getMessage());
+            if (UnpackLimit.wasReached()) {
+                throw new UnscannableFileException(
+                        "This PDF could not be opened: part of it unpacks to an unreasonable size.");
+            }
             throw new UnscannableFileException(
                     "This file could not be read as a PDF. It may be damaged or not a PDF at all.");
         }
