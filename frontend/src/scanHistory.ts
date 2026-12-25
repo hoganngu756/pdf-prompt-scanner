@@ -36,7 +36,7 @@ export function loadHistory(): HistoryEntry[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as HistoryEntry[]) : [];
   } catch {
     // Corrupt or unreadable storage should never break the page
@@ -87,7 +87,7 @@ export function loadReportIds(): Set<string> {
 
 export function loadReports(): SavedReports {
   try {
-    const parsed = JSON.parse(localStorage.getItem(REPORTS_KEY) ?? '{}');
+    const parsed: unknown = JSON.parse(localStorage.getItem(REPORTS_KEY) ?? '{}');
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as SavedReports) : {};
   } catch {
     return {};

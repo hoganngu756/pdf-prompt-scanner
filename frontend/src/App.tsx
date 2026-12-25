@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import Header, { tabFromUrl } from './components/Header'
+import Header from './components/Header'
 import UploadSection from './components/UploadSection'
 import ResultsDashboard from './components/ResultsDashboard'
 import HistoryTable from './components/HistoryTable'
@@ -12,6 +12,7 @@ import { ScanResponse } from './types'
 import './index.css'
 
 import { api, ApiError } from './api'
+import { tabFromUrl } from './tabs'
 import { verdictOf } from './verdict'
 import {
   loadHistory, recordScan, clearHistory, restoreHistory, loadReport, loadReports, loadReportIds, HistoryEntry,
@@ -38,7 +39,8 @@ function App() {
     return () => window.removeEventListener('hashchange', follow)
   }, [])
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory())
-  // Reports change only when the list does
+  // Read from the browser's storage, where reports change only when the list does
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- history is the signal to read again
   const reportIds = useMemo(() => loadReportIds(), [history])
   /** The history entry on screen, when a saved report was reopened rather than scanned. */
   const [reopened, setReopened] = useState<HistoryEntry | null>(null)
@@ -174,12 +176,12 @@ function App() {
       toast.error('Please select a file first')
       return
     }
-    runScan(file)
+    void runScan(file)
   }
 
   const handleSelectSample = (sampleFile: File) => {
     setFile(sampleFile)
-    runScan(sampleFile)
+    void runScan(sampleFile)
   }
 
   // Starting a scan from a sample row leaves the user scrolled past the results
@@ -273,7 +275,7 @@ function App() {
               results={results}
               loading={loading}
               fileName={file?.name ?? reopened?.fileName}
-              onRetry={file ? () => runScan(file) : undefined}
+              onRetry={file ? () => void runScan(file) : undefined}
               onCancel={cancelScan}
             />
             {/* Keep the guide visible until a *successful* scan replaces it, so an

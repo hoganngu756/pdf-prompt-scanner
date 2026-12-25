@@ -18,9 +18,7 @@ export default function RulesManager() {
   // A failed fetch must not fall through to the empty state: "no rules configured"
   // is a claim about the scanner's configuration, and we have no grounds to make it
   // when we never heard back from the server.
-  const loadRules = () => {
-    setLoading(true);
-    setError(null);
+  const fetchRules = () => {
     api
       .listRules()
       .then(setRules)
@@ -31,7 +29,14 @@ export default function RulesManager() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { loadRules(); }, []);
+  // The page starts out loading, so only a retry has to say so
+  useEffect(fetchRules, []);
+
+  const retry = () => {
+    setLoading(true);
+    setError(null);
+    fetchRules();
+  };
 
   return (
     <>
@@ -59,7 +64,7 @@ export default function RulesManager() {
               This is a display failure, not a scanner one — it does not mean the engine
               has no rules. Scanning is unaffected.
             </p>
-            <button type="button" className="btn-secondary" onClick={loadRules}>
+            <button type="button" className="btn-secondary" onClick={retry}>
               <RotateCw size={14} />
               Try again
             </button>

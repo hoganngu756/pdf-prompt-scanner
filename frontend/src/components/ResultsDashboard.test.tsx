@@ -61,6 +61,21 @@ describe('ResultsDashboard', () => {
     });
   });
 
+  it('starts a new report at its first page', () => {
+    const report = (pages: number[]): ScanResponse => ({
+      ...withFindings(1),
+      previewImagesBase64: pages.map((n) => `data:image/png;base64,page${n}`),
+      previewPageNumbers: pages,
+    });
+    const { rerender } = render(<ResultsDashboard results={report([2, 5, 9])} loading={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Go to page 9' }));
+    expect(screen.getByAltText('Preview of page 9')).toBeDefined();
+
+    rerender(<ResultsDashboard results={report([4])} loading={false} />);
+
+    expect(screen.getByAltText('Preview of page 4').getAttribute('src')).toBe('data:image/png;base64,page4');
+  });
+
   describe('quoted evidence', () => {
     it('keeps recovered text in its own element, apart from our prose', () => {
       // Rule 3 of the design system, and the reason the Finding DTO is split:

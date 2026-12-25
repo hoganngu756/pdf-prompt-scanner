@@ -105,7 +105,7 @@ export default function ExamplePdfs({ onSelectSample }: ExamplePdfsProps) {
             <button
               type="button"
               className="sample-scan"
-              onClick={() => handleTrySample(sample)}
+              onClick={() => void handleTrySample(sample)}
               aria-label={`Scan sample: ${sample.label}${sample.safe ? ' (clean control)' : ''}`}
             >
               <span className="sample-name">

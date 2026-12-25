@@ -31,7 +31,7 @@ async function errorFrom(response: Response, fallback: string): Promise<ApiError
   const contentType = response.headers.get('content-type') ?? '';
   if (contentType.includes('application/json')) {
     try {
-      const body = await response.json();
+      const body = (await response.json()) as { error?: unknown; limitsReached?: unknown } | null;
       if (body && typeof body.error === 'string' && body.error) {
         return new ApiError(body.error, response.status, body.limitsReached === true);
       }

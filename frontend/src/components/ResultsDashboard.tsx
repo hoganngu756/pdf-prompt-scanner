@@ -47,6 +47,43 @@ function CliSuggestion({ refused }: { refused: boolean }) {
 // large document, and saying so is more use than repeating the phase list.
 const SLOW_SCAN_SECONDS = 20;
 
+/** Mounted for as long as a scan runs, so the clock starts at zero each time. */
+function ScanProgress({ onCancel }: { onCancel?: () => void }) {
+  const [elapsed, setElapsed] = useState(0);
+
+  // The spinner is frozen for anyone on prefers-reduced-motion, so a scan needs a
+  // progress signal that is text.
+  useEffect(() => {
+    const startedAt = Date.now();
+    const id = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <section className="scan-progress" aria-busy="true">
+      <div className="scan-progress-status">
+        <Loader2 size={18} className="animate-spin" />
+        <span>Analysing document…</span>
+        <span className="scan-progress-elapsed tabular">{elapsed}s</span>
+      </div>
+      <p className="scan-progress-note">
+        {elapsed < SLOW_SCAN_SECONDS
+          ? `Extracting text, inspecting document structure, rendering page previews and
+             running the enabled checks.`
+          : `Still working. The first scan can take up to a minute while the backend
+             wakes up — the document is not being re-read.`}
+      </p>
+      <div className="skeleton skeleton-card" />
+      <div className="skeleton skeleton-preview" />
+      {onCancel && (
+        <button type="button" className="btn-secondary scan-progress-cancel" onClick={onCancel}>
+          Cancel scan
+        </button>
+      )}
+    </section>
+  );
+}
+
 interface ResultsDashboardProps {
   results: ScanResponse | null;
   loading: boolean;
@@ -58,24 +95,15 @@ interface ResultsDashboardProps {
 export default function ResultsDashboard({ results, loading, fileName, onRetry, onCancel }: ResultsDashboardProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [expandedChecks, setExpandedChecks] = useState<Set<string>>(new Set());
-  const [elapsed, setElapsed] = useState(0);
 
-  // The spinner is frozen for anyone on prefers-reduced-motion, so a scan needs a
-  // progress signal that is text.
-  useEffect(() => {
-    if (!loading) {
-      setElapsed(0);
-      return;
-    }
-    const startedAt = Date.now();
-    const id = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
-    return () => clearInterval(id);
-  }, [loading]);
-
-  useEffect(() => {
+  // A new report starts at its first page with nothing expanded. Reset while
+  // rendering, not in an effect, so the old page number is never shown with it.
+  const [shown, setShown] = useState(results);
+  if (results !== shown) {
+    setShown(results);
     setCurrentIndex(0);
     setExpandedChecks(new Set());
-  }, [results]);
+  }
 
   const toggleEvidence = (name: string) => {
     setExpandedChecks((prev) => {
@@ -87,29 +115,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
   };
 
   if (loading) {
-    return (
-      <section className="scan-progress" aria-busy="true">
-        <div className="scan-progress-status">
-          <Loader2 size={18} className="animate-spin" />
-          <span>Analysing document…</span>
-          <span className="scan-progress-elapsed tabular">{elapsed}s</span>
-        </div>
-        <p className="scan-progress-note">
-          {elapsed < SLOW_SCAN_SECONDS
-            ? `Extracting text, inspecting document structure, rendering page previews and
-               running the enabled checks.`
-            : `Still working. The first scan can take up to a minute while the backend
-               wakes up — the document is not being re-read.`}
-        </p>
-        <div className="skeleton skeleton-card" />
-        <div className="skeleton skeleton-preview" />
-        {onCancel && (
-          <button type="button" className="btn-secondary scan-progress-cancel" onClick={onCancel}>
-            Cancel scan
-          </button>
-        )}
-      </section>
-    );
+    return <ScanProgress onCancel={onCancel} />;
   }
 
   if (!results) {

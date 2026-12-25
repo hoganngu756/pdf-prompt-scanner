@@ -1,7 +1,6 @@
 // Script to generate sample malicious PDFs for demonstration
 import {
-  PDFDocument, StandardFonts, rgb, PDFString, PDFName,
-  PDFOperator, PDFOperatorNames as Ops, PDFHexString,
+  PDFDocument, StandardFonts, rgb, PDFString, PDFName, PDFHexString,
 } from 'pdf-lib';
 import { writeFileSync, mkdirSync } from 'fs';
 
