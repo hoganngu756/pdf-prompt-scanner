@@ -357,6 +357,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         }
         trackedGlyphs++;
 
+        setSuppressDuplicateOverlappingText(SlantedText.leavesDuplicatesTo(text));
         super.processTextPosition(text);
 
         float[] rgb = nonStrokingRgb();
@@ -400,8 +401,10 @@ public class HighlightingTextStripper extends PDFTextStripper {
     }
 
     @Override
-    protected void writeString(String text, List<TextPosition> textPositions) throws IOException {
-        super.writeString(text, textPositions);
+    protected void writeString(String text, List<TextPosition> written) throws IOException {
+        super.writeString(text, written);
+        List<TextPosition> textPositions = slantedOriginals.isEmpty() ? written
+                : written.stream().map(tp -> slantedOriginals.getOrDefault(tp, tp)).toList();
         
         // Each mechanism is judged two ways. A line that is mostly hidden is
         // reported whole, however short (the original rule). A line that is
@@ -520,6 +523,20 @@ public class HighlightingTextStripper extends PDFTextStripper {
         collect(textPositions);
     }
 
+    /** While a slanted line is written: the glyph on the page behind each levelled one. */
+    private final Map<TextPosition, TextPosition> slantedOriginals = new IdentityHashMap<>();
+
+    @Override
+    protected void writePage() throws IOException {
+        SlantedText.writePage(charactersByArticle, slantedOriginals, super::writePage);
+    }
+
+    @Override
+    protected void writePageEnd() throws IOException {
+        super.writePageEnd();
+        append("\n", null);
+    }
+
     @Override
     protected void writeWordSeparator() throws IOException {
         super.writeWordSeparator();
@@ -542,7 +559,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private void collect(List<TextPosition> textPositions) {
         TextPosition previous = null;
         for (TextPosition tp : textPositions) {
-            if (previous != null && tp.getXDirAdj() - (previous.getXDirAdj() + previous.getWidthDirAdj())
+            if (previous != null && SlantedText.gapBetween(previous, tp)
                     > previous.getWidthOfSpace() * 0.5f) {
                 append(" ", null);
             }
@@ -625,7 +642,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         PDRectangle crop = getCurrentPage().getCropBox();
         org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
         return new RevealedGlyph(m.getTranslateX() + crop.getLowerLeftX(), m.getTranslateY() + crop.getLowerLeftY(),
-                alongOf(m), upOf(m), widthAlong(tp), renderedSize(tp), tp.getUnicode());
+                alongOf(m), upOf(m), SlantedText.widthOf(tp), renderedSize(tp), tp.getUnicode());
     }
 
     /**
@@ -797,7 +814,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
         float[] along = alongOf(m);
         float[] up = upOf(m);
-        float width = Math.max(widthAlong(tp), 0.1f);
+        float width = Math.max(SlantedText.widthOf(tp), 0.1f);
         float height = glyphHeight(tp);
         float x = m.getTranslateX() - up[0] * BELOW_BASELINE;
         float y = m.getTranslateY() - up[1] * BELOW_BASELINE;
@@ -807,17 +824,6 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 x + along[0] * width, y + along[1] * width,
                 x + up[0] * rise, y + up[1] * rise,
                 x + along[0] * width + up[0] * rise, y + along[1] * width + up[1] * rise};
-    }
-
-    /**
-     * The glyph's width along its baseline. For text at a slant,
-     * getWidthDirAdj is only the horizontal part of it.
-     */
-    private static float widthAlong(TextPosition tp) {
-        org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
-        float[] along = alongOf(m);
-        float advance = (tp.getEndX() - m.getTranslateX()) * along[0] + (tp.getEndY() - m.getTranslateY()) * along[1];
-        return Math.max(tp.getWidthDirAdj(), advance);
     }
 
     /** The direction the text runs in on the page, of length 1. */
@@ -1027,7 +1033,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
             TextPosition previous = glyphs.get(i - 1);
             TextPosition glyph = glyphs.get(i);
             if (previous.getWidthDirAdj() > 0 && !glyph.getUnicode().isBlank() && !previous.getUnicode().isBlank()
-                    && glyph.getXDirAdj() < previous.getXDirAdj() + previous.getWidthDirAdj() * 0.5f) {
+                    && SlantedText.gapBetween(previous, glyph) < -0.5f * SlantedText.widthOf(previous)) {
                 return true;
             }
         }
@@ -1944,7 +1950,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         for (TextPosition tp : line) {
             if (hidden.contains(tp)) {
                 boolean continues = previous != null && (runningOn || !hidden.contains(previous))
-                        && tp.getXDirAdj() - (previous.getXDirAdj() + previous.getWidthDirAdj())
+                        && SlantedText.gapBetween(previous, tp)
                                 <= 2 * Math.max(previous.getWidthOfSpace(), 1f);
                 runningOn = continues;
                 if (!continues) {
@@ -2012,7 +2018,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                     Math.max(-(y + margin), y - margin - crop.getHeight()));
             if (beyond > 0 && pastRight > 0 && previous != null && (runningOn || !outside.contains(previous))
                     && !inMarginZone.contains(previous)
-                    && tp.getXDirAdj() - (previous.getXDirAdj() + previous.getWidthDirAdj())
+                    && SlantedText.gapBetween(previous, tp)
                             <= 2 * Math.max(previous.getWidthOfSpace(), 1f)) {
                 runningOn = true;
             } else {
@@ -2130,7 +2136,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
             for (TextPosition tp : run) {
                 // Glyph positions carry no spaces of their own; restore a word
                 // break wherever there is a visible gap between glyphs.
-                if (previous != null && tp.getXDirAdj() - (previous.getXDirAdj() + previous.getWidthDirAdj())
+                if (previous != null && SlantedText.gapBetween(previous, tp)
                         > previous.getWidthOfSpace() * 0.5f) {
                     out.append(' ');
                 }

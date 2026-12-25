@@ -217,9 +217,7 @@ class PdfPreviewRendererTest {
                     }
 
                     // The words are drawn again in black exactly over themselves, on a highlight that fits them
-                    // (slanted text is read in pieces, and its last letter, alone in one, is not flagged)
-                    int by = matrix == slanted ? 10 : 3;
-                    assertNear(words, around(preview, c -> c.getRed() < 128), by, "revealed text, " + at);
+                    assertNear(words, around(preview, c -> c.getRed() < 128), 3, "revealed text, " + at);
                     assertNear(words, around(preview, c -> c.getBlue() < 200), 14, "highlight, " + at);
                 }
             }

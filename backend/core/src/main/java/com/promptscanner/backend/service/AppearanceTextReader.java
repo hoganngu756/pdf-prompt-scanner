@@ -86,6 +86,12 @@ final class AppearanceTextReader extends PDFTextStripper {
             truncated = true;
             return;
         }
+        setSuppressDuplicateOverlappingText(SlantedText.leavesDuplicatesTo(text));
         super.processTextPosition(text);
+    }
+
+    @Override
+    protected void writePage() throws IOException {
+        SlantedText.writePage(charactersByArticle, new java.util.IdentityHashMap<>(), super::writePage);
     }
 }
