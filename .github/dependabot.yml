@@ -9,6 +9,10 @@ updates:
     groups:
       backend:
         update-types: [minor, patch]
+    ignore:
+      # Has to match the Tesseract that the Docker image installs, so the two are
+      # updated together by hand
+      - dependency-name: "net.sourceforge.tess4j:tess4j"
 
   - package-ecosystem: npm
     directory: /frontend
@@ -42,3 +46,5 @@ updates:
       # The project is built for Java 21, so a newer one is a change to make by hand
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Its tag names a Java version too, which the rule above doesn't look at
+      - dependency-name: maven
