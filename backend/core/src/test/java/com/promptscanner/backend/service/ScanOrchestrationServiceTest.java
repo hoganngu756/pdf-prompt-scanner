@@ -40,7 +40,7 @@ class ScanOrchestrationServiceTest {
 
     private final LlmScannerService llm = new LlmScannerService(null, null) {
         @Override
-        public ScanResponse.LlmResult scan(String text) {
+        public ScanResponse.LlmResult scan(String text, java.util.function.BooleanSupplier clientAllowance) {
             return llmAnswer;
         }
     };
@@ -60,13 +60,13 @@ class ScanOrchestrationServiceTest {
         ScanOrchestrationService ordered = new ScanOrchestrationService(pdfScanner, heuristics,
                 new LlmScannerService(null, null) {
                     @Override
-                    public ScanResponse.LlmResult scan(String text) {
+                    public ScanResponse.LlmResult scan(String text, java.util.function.BooleanSupplier clientAllowance) {
                         order.add("ai");
                         return ScanResponse.LlmResult.unavailable("off");
                     }
                 });
 
-        ordered.orchestrateScan(file, true, true, () -> order.add("released"));
+        ordered.orchestrateScan(file, true, true, () -> order.add("released"), () -> true);
 
         assertEquals(List.of("released", "ai"), order);
     }

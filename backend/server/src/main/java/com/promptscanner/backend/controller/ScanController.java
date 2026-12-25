@@ -4,7 +4,6 @@ import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.error.RequestRefusedException;
 import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
 import com.promptscanner.backend.service.ScanOrchestrationService;
-import com.promptscanner.backend.service.Verdicts;
 import com.promptscanner.backend.util.DailyAllowance;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
@@ -55,10 +54,6 @@ public class ScanController {
     private static final int MAX_AI_CLIENTS = 100_000;
 
     private static final Duration RETRY_SOON = Duration.ofSeconds(10);
-
-    static final String AI_ALLOWANCE_USED =
-            "You have used today's AI analyses, so this layer did not run. The other checks still ran. "
-                    + "AI analysis is available again after midnight Pacific time.";
 
     public ScanController(ScanOrchestrationService scanOrchestrationService,
                           @Value("${app.scan.max-concurrent:2}") int maxConcurrent,
@@ -114,16 +109,9 @@ public class ScanController {
                 scanSlots.release();
             }
         };
-        // Spent only once the scan is sure to run, so a refused request costs nothing
-        boolean aiRefused = useLLM && !aiPerClient.tryTake(client);
         try {
-            ScanResponse result = scanOrchestrationService.orchestrateScan(file.getBytes(),
-                    useLLM && !aiRefused, useHeuristics, releaseSlot);
-            if (aiRefused) {
-                result.setLlmResult(ScanResponse.LlmResult.unavailable(AI_ALLOWANCE_USED));
-                result.setVerdict(Verdicts.decide(result));
-            }
-            return ResponseEntity.ok(result);
+            return ResponseEntity.ok(scanOrchestrationService.orchestrateScan(file.getBytes(),
+                    useLLM, useHeuristics, releaseSlot, () -> aiPerClient.tryTake(client)));
         } finally {
             releaseSlot.run();
         }

@@ -18,6 +18,7 @@ import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 @Service
 public class LlmScannerService {
@@ -71,7 +72,17 @@ public class LlmScannerService {
         this.objectMapper = objectMapper;
     }
 
-    public ScanResponse.LlmResult scan(String text) {
+    static final String CLIENT_ALLOWANCE_USED =
+            "You have used today's AI analyses, so this layer did not run. The other checks still ran. "
+                    + "AI analysis is available again after midnight Pacific time.";
+
+    /**
+     * @param clientAllowance spends one of the caller's own AI analyses, false if
+     *                        none is left. Asked only when Gemini is about to be
+     *                        called, so a scan that never gets that far (an
+     *                        unreadable file, no text, no key) costs the caller nothing.
+     */
+    public ScanResponse.LlmResult scan(String text, BooleanSupplier clientAllowance) {
         if (text == null || text.trim().isEmpty()) {
             return new ScanResponse.LlmResult(true, "No text found to scan.");
         }
@@ -81,6 +92,11 @@ public class LlmScannerService {
                     "AI analysis is not configured: no Gemini API key is set on the server.");
         }
 
+        // The caller's before the server's: a client with none left must not be
+        // able to use up everyone else's. Both renew at the same time.
+        if (!clientAllowance.getAsBoolean()) {
+            return ScanResponse.LlmResult.unavailable(CLIENT_ALLOWANCE_USED);
+        }
         if (!dailyAllowance.tryTake("")) {
             log.warn("Daily AI analysis limit reached; skipping the AI layer.");
             return ScanResponse.LlmResult.unavailable(

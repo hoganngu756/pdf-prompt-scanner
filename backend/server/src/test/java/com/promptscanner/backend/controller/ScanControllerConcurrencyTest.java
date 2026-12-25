@@ -29,7 +29,7 @@ class ScanControllerConcurrencyTest {
     void refusesAScanWhileEverySlotIsTakenAndAcceptsOneAfterwards() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch finish = new CountDownLatch(1);
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> {
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(call -> {
             started.countDown();
             assertTrue(finish.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
@@ -53,7 +53,7 @@ class ScanControllerConcurrencyTest {
     void givesTheSlotBackBeforeTheAiAnswerArrives() throws Exception {
         CountDownLatch waitingOnAi = new CountDownLatch(1);
         CountDownLatch answer = new CountDownLatch(1);
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> {
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(call -> {
             call.<Runnable>getArgument(3).run();
             waitingOnAi.countDown();
             assertTrue(answer.await(5, TimeUnit.SECONDS));
@@ -72,7 +72,7 @@ class ScanControllerConcurrencyTest {
         // Released once, not twice: only one scan fits at a time.
         CountDownLatch hold = new CountDownLatch(1);
         CountDownLatch started = new CountDownLatch(1);
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> {
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(call -> {
             started.countDown();
             assertTrue(hold.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
@@ -86,7 +86,7 @@ class ScanControllerConcurrencyTest {
 
     @Test
     void freesTheSlotWhenAScanFails() throws Exception {
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any()))
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any()))
                 .thenThrow(new UnscannableFileException("bad file"))
                 .thenReturn(new ScanResponse());
         ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
@@ -100,7 +100,7 @@ class ScanControllerConcurrencyTest {
     /** A scan that runs until the returned latch is counted down, signalling once it has started. */
     private CountDownLatch holdScans(CountDownLatch started) throws Exception {
         CountDownLatch finish = new CountDownLatch(1);
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> {
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(call -> {
             started.countDown();
             assertTrue(finish.await(5, TimeUnit.SECONDS));
             return new ScanResponse();
@@ -165,7 +165,7 @@ class ScanControllerConcurrencyTest {
     void freesTheAddressOnceTheAiCallIsAllThatRemains() throws Exception {
         CountDownLatch waitingOnAi = new CountDownLatch(1);
         CountDownLatch answer = new CountDownLatch(1);
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> {
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any())).thenAnswer(call -> {
             call.<Runnable>getArgument(3).run();
             waitingOnAi.countDown();
             assertTrue(answer.await(5, TimeUnit.SECONDS));
@@ -183,7 +183,7 @@ class ScanControllerConcurrencyTest {
 
     @Test
     void freesTheAddressWhenAScanFailsOrFindsTheServerBusy() throws Exception {
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any()))
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any()))
                 .thenThrow(new UnscannableFileException("bad file"))
                 .thenReturn(new ScanResponse());
         ScanController controller = new ScanController(service, 1, Duration.ZERO, 0);
@@ -202,30 +202,32 @@ class ScanControllerConcurrencyTest {
         assertEquals(HttpStatus.OK, scan(controller, "10.0.0.1"));
     }
 
-    /** A request as the rate limiter leaves it, with the client's address resolved. */
     @Test
-    void stopsAskingForAiOnceAClientHasUsedItsDailyAllowance() throws Exception {
-        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any())).thenAnswer(call -> new ScanResponse());
+    void anAiAnalysisIsSpentOnlyWhenTheScanAsksForOne() throws Exception {
+        // As the AI layer does: asks just before it would call Gemini
+        java.util.List<Boolean> allowed = new java.util.ArrayList<>();
+        org.mockito.stubbing.Answer<ScanResponse> askingForAi = call -> {
+            allowed.add(call.<java.util.function.BooleanSupplier>getArgument(4).getAsBoolean());
+            return new ScanResponse();
+        };
+        when(service.orchestrateScan(any(), anyBoolean(), anyBoolean(), any(), any()))
+                .thenThrow(new UnscannableFileException("damaged"))
+                .thenThrow(new IllegalStateException("our fault"))
+                .thenAnswer(askingForAi);
         ScanController controller = new ScanController(service, 1, Duration.ZERO, 2);
 
-        controller.scanPdf(file, true, true, from("10.0.0.3"));
-        controller.scanPdf(file, true, true, from("10.0.0.3"));
-        ScanResponse third = controller.scanPdf(file, true, true, from("10.0.0.3")).getBody();
-
-        verify(service, times(2)).orchestrateScan(any(), eq(true), anyBoolean(), any());
-        verify(service, times(1)).orchestrateScan(any(), eq(false), anyBoolean(), any());
-        // The scan still runs; only the AI part is skipped, and the report says why
-        assertNotNull(third);
-        assertFalse(third.getLlmResult().isAvailable());
-        assertEquals(ScanController.AI_ALLOWANCE_USED, third.getLlmResult().getAnalysis());
-        assertEquals(com.promptscanner.backend.dto.Verdict.State.INCONCLUSIVE, third.getVerdict().state());
-
-        // Someone else still gets AI analysis, and scans without AI don't spend any
+        assertThrows(UnscannableFileException.class, () -> controller.scanPdf(file, true, true, from("10.0.0.3")));
+        assertThrows(IllegalStateException.class, () -> controller.scanPdf(file, true, true, from("10.0.0.3")));
+        for (int i = 0; i < 3; i++) {
+            controller.scanPdf(file, true, true, from("10.0.0.3"));
+        }
         controller.scanPdf(file, true, true, from("10.0.0.4"));
-        controller.scanPdf(file, false, true, from("10.0.0.4"));
-        verify(service, times(3)).orchestrateScan(any(), eq(true), anyBoolean(), any());
+
+        // Two for the first address, whose failed scans cost nothing, and its own for the second
+        assertEquals(java.util.List.of(true, true, false, true), allowed);
     }
 
+    /** A request as the rate limiter leaves it, with the client's address resolved. */
     private static MockHttpServletRequest from(String address) {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/scan");
         request.setAttribute(IpRateLimitingInterceptor.CLIENT_ADDRESS, address);
