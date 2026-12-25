@@ -1,0 +1,44 @@
+# Routine updates come once a month, small ones for each area in a single pull
+# request. Fixes for known vulnerabilities don't wait for this schedule.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /backend
+    schedule:
+      interval: monthly
+    groups:
+      backend:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: monthly
+    groups:
+      frontend:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /benchmark
+    schedule:
+      interval: monthly
+    groups:
+      benchmark:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: monthly
+    ignore:
+      # The project is built for Java 21, so a newer one is a change to make by hand
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

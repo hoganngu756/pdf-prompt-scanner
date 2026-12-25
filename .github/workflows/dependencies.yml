@@ -1,0 +1,35 @@
+name: Dependencies
+
+# Tells GitHub every Java library the backend ends up with, so that Dependabot
+# can warn about all of them. On its own it reads only what the pom files name,
+# and misses what those bring in, such as Tomcat.
+
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**/pom.xml', '.github/workflows/dependencies.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write # what GitHub asks for to accept the list
+
+jobs:
+  submit:
+    name: Submit Java dependencies
+    runs-on: ubuntu-latest
+    steps:
+      # Pinned to exact commits, as this job may write to the repository
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      - uses: advanced-security/maven-dependency-submission-action@a64327a7329c9939cf675e458452febe1894a70c # v6.0.1
+        with:
+          directory: backend
+          # The runner's own Maven, so there is nothing more to download
+          ignore-maven-wrapper: true
