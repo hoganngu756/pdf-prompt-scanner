@@ -6,7 +6,6 @@ import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
-import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.springframework.stereotype.Service;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -293,7 +292,7 @@ public class PdfScannerService {
                 }
             }
             List<Finding> visualFindings = stripper.getVisualObfuscationFindings();
-            Map<Integer, List<PDRectangle>> highlightsPerPage = stripper.getHighlightsPerPage();
+            Map<Integer, List<HighlightingTextStripper.Highlight>> highlightsPerPage = stripper.getHighlightsPerPage();
 
             // Metadata, annotations and bookmarks never appear in the page content
             // stream, so they are recovered separately and appended below.

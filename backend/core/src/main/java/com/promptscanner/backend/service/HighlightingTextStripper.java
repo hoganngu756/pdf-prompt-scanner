@@ -40,7 +40,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private final StringBuilder pageText = new StringBuilder();
     private final List<TextPosition> pageGlyphs = new ArrayList<>();
     private final List<Finding> visualObfuscationFindings = new ArrayList<>();
-    private final Map<Integer, List<PDRectangle>> highlightsPerPage = new HashMap<>();
+    private final Map<Integer, List<Highlight>> highlightsPerPage = new HashMap<>();
     private final Map<TextPosition, float[]> characterColors = new java.util.IdentityHashMap<>();
     /** Glyphs painted with a rendering mode that draws nothing (Tr 3 / Tr 7). */
     private final Set<TextPosition> invisibleModeGlyphs =
@@ -500,9 +500,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
             if (!trimmedText.isEmpty() && onlyInvisible && !invisibleLinesReported
                     && invisibleLines.size() < MAX_INVISIBLE_LINES) {
                 List<TextPosition> glyphs = hiddenParts.stream().flatMap(List::stream).toList();
-                invisibleLines.add(new InvisibleLine(currentPageIndex, computeBoundingBox(glyphs), trimmedText,
+                invisibleLines.add(new InvisibleLine(currentPageIndex, highlightOf(glyphs), trimmedText,
                         "Hidden text via " + INVISIBLE_MODE,
-                        glyphs.stream().filter(invisible).map(HighlightingTextStripper::revealedGlyph).toList(),
+                        glyphs.stream().filter(invisible).map(this::revealedGlyph).toList(),
                         overlaps(glyphs), drawnOf(glyphs)));
             } else if (!trimmedText.isEmpty() && visualObfuscationFindings.size() < MAX_VISUAL_FINDINGS) {
                 visualObfuscationFindings.add(Finding.quoting(
@@ -510,7 +510,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                         "Page " + getCurrentPageNo(),
                         truncate(trimmedText)));
 
-                addHighlight(computeBoundingBox(hiddenParts.stream().flatMap(List::stream).toList()));
+                addHighlight(highlightOf(hiddenParts.stream().flatMap(List::stream).toList()));
                 hiddenParts.stream().flatMap(List::stream)
                         .filter(invisible.or(transparent).or(white))
                         .forEach(this::reveal);
@@ -601,7 +601,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                     stretch.add(pageGlyphs.get(i));
                 }
             } else if (!stretch.isEmpty()) {
-                addHighlight(computeBoundingBox(stretch));
+                addHighlight(highlightOf(stretch));
                 stretch.clear();
             }
         }
@@ -609,23 +609,84 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     /**
      * An unseen glyph (white, invisible or transparent) the preview redraws in
-     * black, so the reader can see what the highlight is covering. Positions are measured from the top left of the page,
-     * like the highlight rectangles.
+     * black, so the reader can see what the highlight is covering. In the page's
+     * own coordinates, like {@link Highlight}.
+     *
+     * @param along the direction the text runs in
+     * @param up    the direction its letters stand in
      */
-    record RevealedGlyph(float x, float baseline, float width, float size, String text) {}
+    record RevealedGlyph(float x, float y, float[] along, float[] up, float width, float size, String text) {}
 
     private void reveal(TextPosition tp) {
         addRevealed(currentPageIndex, revealedGlyph(tp));
     }
 
-    private static RevealedGlyph revealedGlyph(TextPosition tp) {
-        return new RevealedGlyph(tp.getXDirAdj(), tp.getYDirAdj(), tp.getWidthDirAdj(),
-                renderedSize(tp), tp.getUnicode());
+    private RevealedGlyph revealedGlyph(TextPosition tp) {
+        PDRectangle crop = getCurrentPage().getCropBox();
+        org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
+        return new RevealedGlyph(m.getTranslateX() + crop.getLowerLeftX(), m.getTranslateY() + crop.getLowerLeftY(),
+                alongOf(m), upOf(m), widthAlong(tp), renderedSize(tp), tp.getUnicode());
+    }
+
+    /**
+     * An area to mark in the page's own coordinates, which is where the preview
+     * draws it: the page's crop and rotation then apply to it as they do to the
+     * text. Four corners rather than a box, so the mark on slanted text slants.
+     *
+     * @param corners x,y pairs in order around the area
+     */
+    record Highlight(float[] corners) {
+        static Highlight of(PDRectangle box) {
+            return new Highlight(new float[] {
+                    box.getLowerLeftX(), box.getLowerLeftY(), box.getUpperRightX(), box.getLowerLeftY(),
+                    box.getUpperRightX(), box.getUpperRightY(), box.getLowerLeftX(), box.getUpperRightY()});
+        }
+
+        boolean isFinite() {
+            for (float value : corners) {
+                if (!Float.isFinite(value)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /** Around the glyphs, squared to the direction the first of them runs in. */
+    private Highlight highlightOf(List<TextPosition> glyphs) {
+        TextPosition first = glyphs.stream()
+                .filter(tp -> tp.getUnicode() != null && !tp.getUnicode().isBlank())
+                .findFirst().orElse(glyphs.isEmpty() ? null : glyphs.get(0));
+        if (first == null) {
+            return new Highlight(new float[8]);
+        }
+        float[] along = alongOf(first.getTextMatrix());
+        float[] across = {-along[1], along[0]};
+        float from = Float.MAX_VALUE, to = -Float.MAX_VALUE, bottom = Float.MAX_VALUE, top = -Float.MAX_VALUE;
+        for (TextPosition tp : glyphs) {
+            float[] quad = glyphQuad(tp);
+            for (int i = 0; i < quad.length; i += 2) {
+                float a = quad[i] * along[0] + quad[i + 1] * along[1];
+                float b = quad[i] * across[0] + quad[i + 1] * across[1];
+                from = Math.min(from, a);
+                to = Math.max(to, a);
+                bottom = Math.min(bottom, b);
+                top = Math.max(top, b);
+            }
+        }
+        PDRectangle crop = getCurrentPage().getCropBox();
+        float[] corners = new float[8];
+        float[][] ends = {{from, bottom}, {to, bottom}, {to, top}, {from, top}};
+        for (int i = 0; i < 4; i++) {
+            corners[2 * i] = ends[i][0] * along[0] + ends[i][1] * across[0] + crop.getLowerLeftX();
+            corners[2 * i + 1] = ends[i][0] * along[1] + ends[i][1] * across[1] + crop.getLowerLeftY();
+        }
+        return new Highlight(corners);
     }
 
     private void addRevealed(int pageIndex, RevealedGlyph glyph) {
         List<RevealedGlyph> glyphs = revealedPerPage.computeIfAbsent(pageIndex, k -> new ArrayList<>());
-        if (glyphs.size() < MAX_REVEALED_PER_PAGE) {
+        if (glyphs.size() < MAX_REVEALED_PER_PAGE && Float.isFinite(glyph.x()) && Float.isFinite(glyph.y())) {
             glyphs.add(glyph);
         }
     }
@@ -648,7 +709,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
      *                    letters interleave, and a tool reading in drawing order
      *                    sees each one whole
      */
-    record InvisibleLine(int pageIndex, PDRectangle box, String text, String description,
+    record InvisibleLine(int pageIndex, Highlight highlight, String text, String description,
                          List<RevealedGlyph> glyphs, boolean overlapping, Drawn drawn) {}
 
     /**
@@ -734,9 +795,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
      */
     private static float[] glyphQuad(TextPosition tp) {
         org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
-        float[] along = unit(m.getScaleX(), m.getShearY(), 1, 0);
-        float[] up = unit(m.getShearX(), m.getScaleY(), -along[1], along[0]);
-        float width = Math.max(tp.getWidthDirAdj(), 0.1f);
+        float[] along = alongOf(m);
+        float[] up = upOf(m);
+        float width = Math.max(widthAlong(tp), 0.1f);
         float height = glyphHeight(tp);
         float x = m.getTranslateX() - up[0] * BELOW_BASELINE;
         float y = m.getTranslateY() - up[1] * BELOW_BASELINE;
@@ -746,6 +807,28 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 x + along[0] * width, y + along[1] * width,
                 x + up[0] * rise, y + up[1] * rise,
                 x + along[0] * width + up[0] * rise, y + along[1] * width + up[1] * rise};
+    }
+
+    /**
+     * The glyph's width along its baseline. For text at a slant,
+     * getWidthDirAdj is only the horizontal part of it.
+     */
+    private static float widthAlong(TextPosition tp) {
+        org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
+        float[] along = alongOf(m);
+        float advance = (tp.getEndX() - m.getTranslateX()) * along[0] + (tp.getEndY() - m.getTranslateY()) * along[1];
+        return Math.max(tp.getWidthDirAdj(), advance);
+    }
+
+    /** The direction the text runs in on the page, of length 1. */
+    private static float[] alongOf(org.apache.pdfbox.util.Matrix m) {
+        return unit(m.getScaleX(), m.getShearY(), 1, 0);
+    }
+
+    /** The direction its letters stand in, of length 1. */
+    private static float[] upOf(org.apache.pdfbox.util.Matrix m) {
+        float[] along = alongOf(m);
+        return unit(m.getShearX(), m.getScaleY(), -along[1], along[0]);
     }
 
     private static float[] unit(float x, float y, float fallbackX, float fallbackY) {
@@ -793,7 +876,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
             }
             visualObfuscationFindings.add(Finding.quoting(line.description(),
                     "Page " + (line.pageIndex() + 1), truncate(line.text())));
-            addHighlight(line.pageIndex(), line.box());
+            addHighlight(line.pageIndex(), line.highlight());
             line.glyphs().forEach(glyph -> addRevealed(line.pageIndex(), glyph));
         }
         invisibleLines.clear();
@@ -840,7 +923,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 if (visualObfuscationFindings.size() < MAX_VISUAL_FINDINGS) {
                     visualObfuscationFindings.add(Finding.quoting(line.description(),
                             "Page " + (line.pageIndex() + 1), truncate(line.text())));
-                    addHighlight(line.pageIndex(), line.box());
+                    addHighlight(line.pageIndex(), line.highlight());
                 }
             } else {
                 invisibleLines.add(line);
@@ -864,8 +947,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
             if (wordsIn(quoted) < MIN_COVERED_WORDS) {
                 continue;
             }
-            coveredLines.add(new InvisibleLine(currentPageIndex, computeBoundingBox(part), quoted, COVERED,
-                    part.stream().map(HighlightingTextStripper::revealedGlyph).toList(), false, drawnOf(part)));
+            coveredLines.add(new InvisibleLine(currentPageIndex, highlightOf(part), quoted, COVERED,
+                    part.stream().map(this::revealedGlyph).toList(), false, drawnOf(part)));
         }
     }
 
@@ -2084,14 +2167,15 @@ public class HighlightingTextStripper extends PDFTextStripper {
     }
 
     /** Bounds the rectangles held per page, and with them the overlay drawn onto it. */
-    private void addHighlight(PDRectangle rect) {
-        addHighlight(currentPageIndex, rect);
+    private void addHighlight(Highlight highlight) {
+        addHighlight(currentPageIndex, highlight);
     }
 
-    private void addHighlight(int pageIndex, PDRectangle rect) {
-        List<PDRectangle> rects = highlightsPerPage.computeIfAbsent(pageIndex, k -> new ArrayList<>());
-        if (rects.size() < MAX_HIGHLIGHTS_PER_PAGE) {
-            rects.add(rect);
+    private void addHighlight(int pageIndex, Highlight highlight) {
+        // The page is listed even so: it is what gets a preview
+        List<Highlight> highlights = highlightsPerPage.computeIfAbsent(pageIndex, k -> new ArrayList<>());
+        if (highlights.size() < MAX_HIGHLIGHTS_PER_PAGE && highlight.isFinite()) {
+            highlights.add(highlight);
         }
     }
 
@@ -2144,7 +2228,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         return visualObfuscationFindings;
     }
 
-    public Map<Integer, List<PDRectangle>> getHighlightsPerPage() {
+    public Map<Integer, List<Highlight>> getHighlightsPerPage() {
         reportInvisibleLines(line -> false);
         return highlightsPerPage;
     }

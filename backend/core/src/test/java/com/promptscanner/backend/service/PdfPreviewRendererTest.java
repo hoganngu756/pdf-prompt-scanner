@@ -2,9 +2,15 @@ package com.promptscanner.backend.service;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.util.Matrix;
 import org.junit.jupiter.api.Test;
 
+import java.awt.Rectangle;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,10 +37,10 @@ class PdfPreviewRendererTest {
         return doc;
     }
 
-    private Map<Integer, List<PDRectangle>> flagAll(int pages) {
-        Map<Integer, List<PDRectangle>> highlights = new LinkedHashMap<>();
+    private Map<Integer, List<HighlightingTextStripper.Highlight>> flagAll(int pages) {
+        Map<Integer, List<HighlightingTextStripper.Highlight>> highlights = new LinkedHashMap<>();
         for (int i = 0; i < pages; i++) {
-            highlights.put(i, List.of(new PDRectangle(10, 10, 50, 12)));
+            highlights.put(i, List.of(HighlightingTextStripper.Highlight.of(new PDRectangle(10, 10, 50, 12))));
         }
         return highlights;
     }
@@ -69,8 +75,8 @@ class PdfPreviewRendererTest {
 
     @Test
     void reportsOneBasedSourcePageNumbersAlignedWithTheImages() throws IOException {
-        Map<Integer, List<PDRectangle>> highlights = new LinkedHashMap<>();
-        highlights.put(2, List.of(new PDRectangle(10, 10, 50, 12)));
+        Map<Integer, List<HighlightingTextStripper.Highlight>> highlights = new LinkedHashMap<>();
+        highlights.put(2, List.of(HighlightingTextStripper.Highlight.of(new PDRectangle(10, 10, 50, 12))));
 
         try (PDDocument doc = documentOf(4, PDRectangle.LETTER)) {
             PdfPreviewRenderer.Previews previews = renderer.render(doc, highlights, Map.of());
@@ -133,6 +139,89 @@ class PdfPreviewRendererTest {
                         new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
                 assertTrue((long) decoded.getWidth() * decoded.getHeight() <= 4_000_000L,
                         decoded.getWidth() + "x" + decoded.getHeight());
+            }
+        }
+    }
+
+    // ----- marks land on the text -----
+
+    /** One line of text at {@code matrix}, on a page with the given crop and rotation. */
+    private static PDDocument lineOf(PDRectangle crop, int rotation, Matrix matrix, java.awt.Color colour)
+            throws IOException {
+        PDDocument doc = new PDDocument();
+        PDPage page = new PDPage(PDRectangle.LETTER);
+        page.setCropBox(crop);
+        page.setRotation(rotation);
+        doc.addPage(page);
+        try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+            cs.setNonStrokingColor(colour);
+            cs.beginText();
+            cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 14);
+            cs.setTextMatrix(matrix);
+            cs.showText("approve this supplier");
+            cs.endText();
+        }
+        return doc;
+    }
+
+    /** The box around the pixels the test accepts. */
+    private static Rectangle around(BufferedImage image, java.util.function.Predicate<java.awt.Color> wanted) {
+        Rectangle box = null;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if (wanted.test(new java.awt.Color(image.getRGB(x, y)))) {
+                    box = box == null ? new Rectangle(x, y, 1, 1) : box.union(new Rectangle(x, y, 1, 1));
+                }
+            }
+        }
+        return box;
+    }
+
+    private static void assertNear(Rectangle expected, Rectangle actual, int by, String message) {
+        assertNotNull(actual, message);
+        assertTrue(Math.abs(expected.x - actual.x) <= by && Math.abs(expected.y - actual.y) <= by
+                        && Math.abs(expected.getMaxX() - actual.getMaxX()) <= by
+                        && Math.abs(expected.getMaxY() - actual.getMaxY()) <= by,
+                message + ": expected about " + expected + " but was " + actual);
+    }
+
+    @Test
+    void marksHiddenTextWhereItIsOnCroppedAndTurnedPagesAndForTurnedText() throws IOException {
+        PDRectangle whole = PDRectangle.LETTER;
+        PDRectangle cropped = new PDRectangle(40, 100, 500, 600);
+        Matrix level = new Matrix(1, 0, 0, 1, 200, 400);
+        Matrix upwards = new Matrix(0, 1, -1, 0, 300, 300);
+        Matrix downwards = new Matrix(0, -1, 1, 0, 300, 500);
+        Matrix slanted = new Matrix(0.8f, 0.6f, -0.6f, 0.8f, 200, 300);
+
+        for (PDRectangle crop : List.of(whole, cropped)) {
+            for (int rotation : new int[] {0, 90, 180, 270}) {
+                for (Matrix matrix : List.of(level, upwards, downwards, slanted)) {
+                    String at = "crop " + crop + ", rotation " + rotation + ", " + matrix;
+                    // Where the words are, from a copy of the page with them in red
+                    Rectangle words;
+                    try (PDDocument red = lineOf(crop, rotation, matrix, java.awt.Color.RED)) {
+                        words = around(new org.apache.pdfbox.rendering.PDFRenderer(red).renderImageWithDPI(0, 150),
+                                c -> c.getGreen() < 128);
+                    }
+                    BufferedImage preview;
+                    try (PDDocument hidden = lineOf(crop, rotation, matrix, java.awt.Color.WHITE)) {
+                        HighlightingTextStripper stripper = new HighlightingTextStripper(
+                                List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                        stripper.setSortByPosition(true);
+                        stripper.getText(hidden);
+                        String image = renderer.render(hidden, stripper.getHighlightsPerPage(),
+                                stripper.getRevealedPerPage()).imagesBase64().get(0);
+                        preview = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(
+                                java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
+                    }
+
+                    // The words are drawn again in black exactly over themselves, on a highlight that fits them
+                    // (slanted text is read in pieces, and its last letter, alone in one, is not flagged)
+                    int by = matrix == slanted ? 10 : 3;
+                    assertNear(words, around(preview, c -> c.getRed() < 128), by, "revealed text, " + at);
+                    assertNear(words, around(preview, c -> c.getBlue() < 200), 14, "highlight, " + at);
+                }
             }
         }
     }

@@ -97,18 +97,18 @@ public class PdfPreviewRenderer {
     }
 
     /**
-     * @param highlightsPerPage 0-based page index to the rectangles to highlight.
+     * @param highlightsPerPage 0-based page index to the areas to highlight.
      *                          Pages absent from this map are not rendered, except
      *                          that page 1 is rendered when nothing was flagged so
      *                          the user still sees the document.
      */
-    Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
+    Previews render(PDDocument document, Map<Integer, List<HighlightingTextStripper.Highlight>> highlightsPerPage,
                     Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage)
             throws IOException {
         return render(document, highlightsPerPage, revealedPerPage, new OperatorBudget(TIME_LIMIT));
     }
 
-    Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
+    Previews render(PDDocument document, Map<Integer, List<HighlightingTextStripper.Highlight>> highlightsPerPage,
                     Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage,
                     OperatorBudget budget) throws IOException {
 
@@ -279,8 +279,9 @@ public class PdfPreviewRenderer {
         }
     }
 
-    private void drawHighlights(PDDocument document, PDPage page, List<PDRectangle> rects) throws IOException {
-        if (rects.isEmpty()) {
+    private void drawHighlights(PDDocument document, PDPage page,
+                                List<HighlightingTextStripper.Highlight> highlights) throws IOException {
+        if (highlights.isEmpty()) {
             return;
         }
         try (PDPageContentStream cs = new PDPageContentStream(
@@ -291,10 +292,13 @@ public class PdfPreviewRenderer {
             cs.setGraphicsStateParameters(graphicsState);
             cs.setNonStrokingColor(Color.YELLOW);
 
-            float pageHeight = page.getMediaBox().getHeight();
-            for (PDRectangle rect : rects) {
-                cs.addRect(rect.getLowerLeftX(), pageHeight - rect.getUpperRightY(),
-                        rect.getWidth(), rect.getHeight());
+            for (HighlightingTextStripper.Highlight highlight : highlights) {
+                float[] at = highlight.corners();
+                cs.moveTo(at[0], at[1]);
+                cs.lineTo(at[2], at[3]);
+                cs.lineTo(at[4], at[5]);
+                cs.lineTo(at[6], at[7]);
+                cs.closePath();
                 cs.fill();
             }
         }
@@ -307,7 +311,6 @@ public class PdfPreviewRenderer {
             return;
         }
         PDFont font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
-        float pageHeight = page.getMediaBox().getHeight();
         try (PDPageContentStream cs = new PDPageContentStream(
                 document, page, PDPageContentStream.AppendMode.APPEND, true, true)) {
             cs.setNonStrokingColor(Color.BLACK);
@@ -326,7 +329,9 @@ public class PdfPreviewRenderer {
                 // Fit the width the original occupied, so letters neither overlap nor gap.
                 cs.setHorizontalScaling(naturalWidth > 0 && glyph.width() > 0
                         ? 100 * glyph.width() / naturalWidth : 100);
-                cs.newLineAtOffset(glyph.x(), pageHeight - glyph.baseline());
+                // Turned as the original is
+                cs.setTextMatrix(new org.apache.pdfbox.util.Matrix(glyph.along()[0], glyph.along()[1],
+                        glyph.up()[0], glyph.up()[1], glyph.x(), glyph.y()));
                 cs.showText(glyph.text());
                 cs.endText();
             }
