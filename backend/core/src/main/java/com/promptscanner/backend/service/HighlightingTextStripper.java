@@ -236,10 +236,6 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private int incompletePages = 0;
     private final Map<Integer, Integer> pageStarts = new LinkedHashMap<>();
 
-    public HighlightingTextStripper(List<Pattern> highlightPatterns) throws IOException {
-        this(highlightPatterns, new OperatorBudget(TIME_LIMIT));
-    }
-
     HighlightingTextStripper(List<Pattern> highlightPatterns, OperatorBudget budget) throws IOException {
         this.highlightPatterns = highlightPatterns;
         this.budget = budget;
@@ -1651,8 +1647,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
             java.awt.geom.Rectangle2D glyph = glyphBox(tp);
             boolean onPage = glyph.intersects(crop.getLowerLeftX(), crop.getLowerLeftY(),
                     crop.getWidth(), crop.getHeight());
-            boolean result = onPage && !visible.intersects(glyph);
-            return result;
+            return onPage && !visible.intersects(glyph);
         } catch (Exception e) {
             return false;
         }

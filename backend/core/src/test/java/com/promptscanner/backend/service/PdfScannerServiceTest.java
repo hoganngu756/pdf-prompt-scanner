@@ -880,7 +880,7 @@ class PdfScannerServiceTest {
     void ocrOfEveryImageReportsNoLimitation() throws IOException {
         ocrWith(image -> "image text");
         try (PDDocument doc = documentWithImages(1, 1)) {
-            PdfScannerService.OcrResult result = service.runOcr(doc);
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.perCheck());
 
             assertTrue(result.text().contains("image text"));
             assertTrue(result.limitations().isEmpty());
@@ -897,7 +897,7 @@ class PdfScannerServiceTest {
             return "x";
         });
         try (PDDocument doc = documentWithImages(1, 1, 1, 1, 1, 1, 1)) {
-            assertTrue(service.runOcr(doc).limitations().isEmpty());
+            assertTrue(service.runOcr(doc, ScanTime.perCheck()).limitations().isEmpty());
             assertEquals(7, read.size());
         }
     }
@@ -907,11 +907,11 @@ class PdfScannerServiceTest {
         ocrWith(image -> "x");
         ReflectionTestUtils.setField(service, "maxOcrImages", 10);
         try (PDDocument doc = documentWithImages(12)) {
-            List<String> limitations = service.runOcr(doc).limitations();
+            List<String> limitations = service.runOcr(doc, ScanTime.perCheck()).limitations();
 
             assertEquals(1, limitations.size());
             assertTrue(limitations.get(0).contains("read 10 of 12 images"), limitations.get(0));
-            assertTrue(service.runOcr(doc).limitsReached());
+            assertTrue(service.runOcr(doc, ScanTime.perCheck()).limitsReached());
         }
     }
 
@@ -924,7 +924,7 @@ class PdfScannerServiceTest {
         });
         ReflectionTestUtils.setField(service, "maxOcrImages", 0);
         try (PDDocument doc = documentWithImages(12)) {
-            assertTrue(service.runOcr(doc).limitations().isEmpty());
+            assertTrue(service.runOcr(doc, ScanTime.perCheck()).limitations().isEmpty());
             assertEquals(12, read.size());
         }
     }
@@ -934,7 +934,7 @@ class PdfScannerServiceTest {
         ocrWith(image -> "x");
         ReflectionTestUtils.setField(service, "ocrTimeLimit", Duration.ZERO);
         try (PDDocument doc = documentWithImages(3)) {
-            List<String> limitations = service.runOcr(doc).limitations();
+            List<String> limitations = service.runOcr(doc, ScanTime.perCheck()).limitations();
 
             assertEquals(1, limitations.size());
             assertTrue(limitations.get(0).contains("read 0 of 3 images"), limitations.get(0));
@@ -1074,7 +1074,7 @@ class PdfScannerServiceTest {
             throw new UnsatisfiedLinkError("no tesseract");
         });
         try (PDDocument doc = documentWithImages(2)) {
-            PdfScannerService.OcrResult result = service.runOcr(doc);
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.perCheck());
 
             assertFalse(result.limitations().isEmpty());
             assertFalse(result.limitsReached());
@@ -1097,7 +1097,7 @@ class PdfScannerServiceTest {
             throw new TesseractPool.OutOfTime();
         });
         try (PDDocument doc = documentWithImages(2)) {
-            PdfScannerService.OcrResult result = service.runOcr(doc);
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.perCheck());
 
             assertEquals(1, result.limitations().size(), result.limitations().toString());
             assertTrue(result.limitations().get(0).contains("read 0 of 2 images"), result.limitations().get(0));
@@ -1121,7 +1121,7 @@ class PdfScannerServiceTest {
                             new BufferedImage(size[0], size[1], BufferedImage.TYPE_INT_RGB)), 10, 10, 8, 8);
                 }
             }
-            assertTrue(service.runOcr(doc).limitations().isEmpty());
+            assertTrue(service.runOcr(doc, ScanTime.perCheck()).limitations().isEmpty());
             assertTrue(read.isEmpty());
         }
     }
@@ -1131,7 +1131,7 @@ class PdfScannerServiceTest {
         // tess4j signals a missing native library with an Error, not an Exception
         ocrWith(image -> { throw new UnsatisfiedLinkError("libtesseract not found"); });
         try (PDDocument doc = documentWithImages(2)) {
-            PdfScannerService.OcrResult result = assertDoesNotThrow(() -> service.runOcr(doc));
+            PdfScannerService.OcrResult result = assertDoesNotThrow(() -> service.runOcr(doc, ScanTime.perCheck()));
 
             assertEquals(1, result.limitations().size());
             assertTrue(result.limitations().get(0).contains("OCR is unavailable"));
@@ -1149,7 +1149,7 @@ class PdfScannerServiceTest {
             return "ok";
         });
         try (PDDocument doc = documentWithImages(2)) {
-            PdfScannerService.OcrResult result = service.runOcr(doc);
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.perCheck());
 
             assertTrue(result.text().contains("ok"));
             assertEquals(List.of("1 of 2 images could not be read for OCR, so any text inside them was not examined."),
@@ -1200,7 +1200,7 @@ class PdfScannerServiceTest {
                 cs.drawImage(smallImage(doc), 100, 10, 50, 50);
             }
 
-            PdfScannerService.OcrResult result = service.runOcr(doc);
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.perCheck());
 
             assertEquals(1, calls[0], "only the image within the budget should reach OCR");
             assertEquals(1, result.limitations().size(), result.limitations().toString());
@@ -1246,7 +1246,7 @@ class PdfScannerServiceTest {
                 cs.drawForm(outer);
             }
 
-            PdfScannerService.OcrResult result = service.runOcr(doc);
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.perCheck());
 
             assertEquals(1, calls[0]);
             assertTrue(result.text().contains("found"));
@@ -1271,7 +1271,7 @@ class PdfScannerServiceTest {
                 cs.drawImage(inline, 10, 10, 10, 10);
             }
 
-            service.runOcr(doc);
+            service.runOcr(doc, ScanTime.perCheck());
 
             assertEquals(1, calls[0]);
         }
@@ -1287,7 +1287,7 @@ class PdfScannerServiceTest {
             doc.addPage(page);
             page.getResources().add(smallImage(doc));
 
-            service.runOcr(doc);
+            service.runOcr(doc, ScanTime.perCheck());
 
             assertEquals(1, calls[0]);
         }
@@ -1307,7 +1307,7 @@ class PdfScannerServiceTest {
                 }
             }
 
-            PdfScannerService.OcrResult result = service.runOcr(doc);
+            PdfScannerService.OcrResult result = service.runOcr(doc, ScanTime.perCheck());
 
             assertEquals(1, calls[0]);
             assertTrue(result.limitations().isEmpty(), result.limitations().toString());
@@ -1333,7 +1333,7 @@ class PdfScannerServiceTest {
                 cs.drawForm(form);
             }
 
-            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> service.runOcr(doc));
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> service.runOcr(doc, ScanTime.perCheck()));
         }
     }
 }

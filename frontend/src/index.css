@@ -25,7 +25,6 @@
   --n-500:#726b64;  /* tuned so --ink-muted clears AA on sunken and verdict surfaces, not just white */
   --n-600:#57514b;
   --n-700:#3d3833;
-  --n-800:#292522;
   --n-900:#1a1714;
 
   /* --- Surfaces --- */
@@ -55,7 +54,6 @@
   --action-hover: var(--n-700);
   --action-fg: var(--n-0);
   --focus: #2563eb;
-  --focus-ring: rgba(37, 99, 235, 0.32);
 
   /* --- Verdicts: the only chroma in the system --- */
   --danger: #b42318;

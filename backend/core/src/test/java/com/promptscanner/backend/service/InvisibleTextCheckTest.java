@@ -62,6 +62,6 @@ class InvisibleTextCheckTest {
                 new InvisibleTextCheck.OcrWord("here", new Rectangle(110, 50, 40, 12)),
                 new InvisibleTextCheck.OcrWord("elsewhere", new Rectangle(110, 400, 40, 12)));
 
-        assertEquals("here ", InvisibleTextCheck.wordsAround(words, box, 1f));
+        assertEquals("here ", InvisibleTextCheck.wordsAround(words, box, box.getHeight(), false, 1f));
     }
 }

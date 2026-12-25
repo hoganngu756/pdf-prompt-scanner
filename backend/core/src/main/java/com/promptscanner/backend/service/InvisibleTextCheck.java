@@ -112,10 +112,6 @@ final class InvisibleTextCheck {
     private final int maxPages;
     private final int maxLineCrops;
 
-    InvisibleTextCheck(PdfPreviewRenderer renderer, WordReader reader, LineReader lineReader) {
-        this(renderer, reader, lineReader, TIME_LIMIT, MAX_PAGES, MAX_LINE_CROPS);
-    }
-
     /** @param maxPages and {@code maxLineCrops}: 0 for no limit */
     InvisibleTextCheck(PdfPreviewRenderer renderer, WordReader reader, LineReader lineReader,
                        Duration timeLimit, int maxPages, int maxLineCrops) {
@@ -217,11 +213,6 @@ final class InvisibleTextCheck {
         return new Result(copies, rough, unchecked);
     }
 
-    /** Where the line sits on the drawn page, with a margin, or null if that is off the page. */
-    static BufferedImage cropAround(BufferedImage page, PDRectangle box, float scale) {
-        return cropAround(page, box, box.getHeight(), false, scale);
-    }
-
     /**
      * Where the line sits on the drawn page, with a margin, or null if that is
      * off the page. The margin runs along the line and across it, so a line
@@ -268,10 +259,6 @@ final class InvisibleTextCheck {
     }
 
     /** The words read where the line sits, allowing for OCR boxes that are a little off. */
-    static String wordsAround(List<OcrWord> words, PDRectangle box, float scale) {
-        return wordsAround(words, box, box.getHeight(), false, scale);
-    }
-
     static String wordsAround(List<OcrWord> words, PDRectangle box, float lineHeight, boolean sideways,
                               float scale) {
         float height = Math.max(lineHeight, 1f);

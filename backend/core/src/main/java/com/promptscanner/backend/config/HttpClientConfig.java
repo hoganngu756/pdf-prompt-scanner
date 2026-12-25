@@ -23,8 +23,6 @@ public class HttpClientConfig {
                 .build();
     }
 
-    // NOTE: deliberately no ObjectMapper bean here. Declaring one makes Spring Boot
-    // back off its auto-configured mapper, which is the only one that registers
-    // JavaTimeModule -- without it ScanRecord.scanDate (LocalDateTime) fails to
-    // serialize and GET /api/history returns 500.
+    // Deliberately no ObjectMapper bean here: declaring one would replace the
+    // mapper Spring Boot configures, for the whole application.
 }

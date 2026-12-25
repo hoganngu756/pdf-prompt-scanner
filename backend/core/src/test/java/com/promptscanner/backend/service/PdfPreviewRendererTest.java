@@ -51,7 +51,7 @@ class PdfPreviewRendererTest {
                 cs.drawImage(PdfScannerServiceTest.oversizedImage(doc), 10, 10, 50, 50);
             }
 
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
 
             assertEquals(List.of(1), previews.pageNumbers());
         }
@@ -60,7 +60,7 @@ class PdfPreviewRendererTest {
     @Test
     void rendersAtMostFivePagesHoweverManyAreFlagged() throws IOException {
         try (PDDocument doc = documentOf(12, PDRectangle.LETTER)) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, flagAll(12));
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, flagAll(12), Map.of());
 
             assertEquals(MAX_RENDERED_PAGES, previews.imagesBase64().size());
             assertEquals(MAX_RENDERED_PAGES, previews.pageNumbers().size());
@@ -73,7 +73,7 @@ class PdfPreviewRendererTest {
         highlights.put(2, List.of(new PDRectangle(10, 10, 50, 12)));
 
         try (PDDocument doc = documentOf(4, PDRectangle.LETTER)) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, highlights);
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, highlights, Map.of());
 
             assertEquals(List.of(3), previews.pageNumbers());
             assertEquals(1, previews.imagesBase64().size());
@@ -83,7 +83,7 @@ class PdfPreviewRendererTest {
     @Test
     void showsTheFirstPageWhenNothingWasFlagged() throws IOException {
         try (PDDocument doc = documentOf(3, PDRectangle.LETTER)) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
 
             assertEquals(List.of(1), previews.pageNumbers());
         }
@@ -95,7 +95,7 @@ class PdfPreviewRendererTest {
         // rasterise to billions of pixels, so the renderer has to scale down or
         // skip rather than attempt it.
         try (PDDocument doc = documentOf(1, new PDRectangle(14_400, 14_400))) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
 
             assertNotNull(previews.imagesBase64());
             assertEquals(previews.imagesBase64().size(), previews.pageNumbers().size(),
@@ -125,7 +125,7 @@ class PdfPreviewRendererTest {
         // this page is no longer an overflow: it renders at a minute DPI instead.
         // Skipped or rendered, it must never produce more than the budget allows.
         try (PDDocument doc = documentOf(1, new PDRectangle(Float.MAX_VALUE, Float.MAX_VALUE))) {
-            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of());
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, Map.of(), Map.of());
 
             assertEquals(previews.imagesBase64().size(), previews.pageNumbers().size());
             for (String image : previews.imagesBase64()) {

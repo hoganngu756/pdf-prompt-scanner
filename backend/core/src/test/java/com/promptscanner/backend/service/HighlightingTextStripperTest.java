@@ -39,7 +39,8 @@ class HighlightingTextStripperTest {
     }
 
     private List<Finding> findingsFor(PDDocument doc) throws IOException {
-        HighlightingTextStripper stripper = new HighlightingTextStripper(List.of());
+        HighlightingTextStripper stripper = new HighlightingTextStripper(List.of(),
+                    new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
         stripper.setSortByPosition(true);
         stripper.getText(doc);
         return stripper.getVisualObfuscationFindings();
@@ -405,7 +406,8 @@ class HighlightingTextStripperTest {
                 cs.showText("Annual results and outlook");
                 cs.endText();
             }
-            HighlightingTextStripper stripper = new HighlightingTextStripper(List.of());
+            HighlightingTextStripper stripper = new HighlightingTextStripper(List.of(),
+                    new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
             stripper.setSortByPosition(true);
             stripper.getText(doc);
 
@@ -625,7 +627,8 @@ class HighlightingTextStripperTest {
                     content.endText();
                 }
             }
-            HighlightingTextStripper stripper = new HighlightingTextStripper(patterns);
+            HighlightingTextStripper stripper = new HighlightingTextStripper(patterns,
+                    new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
             stripper.setSortByPosition(true);
             stripper.getText(doc);
             return stripper.getHighlightsPerPage().getOrDefault(0, List.of()).size();

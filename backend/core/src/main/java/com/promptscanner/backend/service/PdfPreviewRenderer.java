@@ -102,25 +102,15 @@ public class PdfPreviewRenderer {
      *                          that page 1 is rendered when nothing was flagged so
      *                          the user still sees the document.
      */
-    public Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage)
-            throws IOException {
-        return render(document, highlightsPerPage, new OperatorBudget(TIME_LIMIT));
-    }
-
-    Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
-                    OperatorBudget budget) throws IOException {
-        return render(document, highlightsPerPage, Map.of(), budget);
-    }
-
     Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
                     Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage)
             throws IOException {
         return render(document, highlightsPerPage, revealedPerPage, new OperatorBudget(TIME_LIMIT));
     }
 
-    private Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
-                            Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage,
-                            OperatorBudget budget) throws IOException {
+    Previews render(PDDocument document, Map<Integer, List<PDRectangle>> highlightsPerPage,
+                    Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage,
+                    OperatorBudget budget) throws IOException {
 
         List<Integer> pagesToRender = new ArrayList<>(highlightsPerPage.keySet());
         if (pagesToRender.isEmpty() && document.getNumberOfPages() > 0) {

@@ -210,14 +210,7 @@ public class PdfScannerService {
         /** Some of the limitations come from the scan's time or count limits,
          *  which the command-line tool lifts, rather than from the file itself. */
         boolean limitsReached
-    ) {
-        public PdfData(String extractedText, List<String> previewImagesBase64,
-                       List<Finding> visualObfuscationFindings, List<Finding> structureFindings,
-                       List<Integer> previewPageNumbers, List<String> limitations, List<TextSection> textSections) {
-            this(extractedText, previewImagesBase64, visualObfuscationFindings, structureFindings,
-                    previewPageNumbers, limitations, textSections, false);
-        }
-    }
+    ) {}
 
     /**
      * @param highlightPatterns what to highlight in the rendered previews.
@@ -416,10 +409,6 @@ public class PdfScannerService {
      * still scanned by the layers that don't depend on OCR, instead of failing
      * with a 500.
      */
-    OcrResult runOcr(PDDocument document) {
-        return runOcr(document, ScanTime.perCheck());
-    }
-
     OcrResult runOcr(PDDocument document, ScanTime time) {
         OcrPass pass = new OcrPass(java.time.Instant.now().plus(time.forCheck(ocrTimeLimit)));
         // Shared across pages, so an image repeated on every page is read once

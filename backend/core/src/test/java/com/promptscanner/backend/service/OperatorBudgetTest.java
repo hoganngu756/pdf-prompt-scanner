@@ -107,7 +107,7 @@ class OperatorBudgetTest {
             addTextPage(document, "fine");
 
             PdfPreviewRenderer.Previews previews = new PdfPreviewRenderer().render(document,
-                    Map.of(0, List.of(), 1, List.of()), smallBudget());
+                    Map.of(0, List.of(), 1, List.of()), Map.of(), smallBudget());
 
             assertEquals(List.of(2), previews.pageNumbers());
             assertEquals(1, previews.imagesBase64().size());

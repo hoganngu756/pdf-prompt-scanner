@@ -98,9 +98,7 @@ class VerdictsTest {
     @Test
     void anUnavailableAiLayerIsNotADetection() {
         ScanResponse response = clean();
-        ScanResponse.LlmResult down = ScanResponse.LlmResult.unavailable("down");
-        down.setSafe(false);
-        response.setLlmResult(down);
+        response.setLlmResult(new ScanResponse.LlmResult(false, "down", false));
 
         assertEquals(Verdict.State.INCONCLUSIVE, Verdicts.decide(response).state());
     }
