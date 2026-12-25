@@ -134,6 +134,85 @@ class LlmScannerServiceTest {
         assertTrue(result.isSafe(), "an unreachable layer must not be reported as a detection");
     }
 
+    /** A reply that holds no answer is neither an outage nor a detection. */
+    @Test
+    void aReplyThatCannotBeReadIsReportedAsThat() {
+        for (String reply : java.util.List.of(
+                "{}", "[]", "null", "not json", "",
+                "{\"candidates\":[]}", "{\"candidates\":\"none\"}", "{\"candidates\":[null]}",
+                "{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}",
+                "{\"candidates\":[{\"content\":{}}]}",
+                "{\"candidates\":[{\"content\":{\"parts\":[]}}]}",
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":7}]}}]}",
+                answering("It looks fine to me."), answering(""), answering("{}"), answering("[]"), answering("null"),
+                answering("{\"status\":\"SA"), answering("{\"status\":\"MAYBE\",\"reason\":\"x\"}"),
+                answering("{\"status\":{\"a\":1},\"reason\":\"x\"}"))) {
+            ScanResponse.LlmResult result = scanAnswered(withSuccess(reply, MediaType.APPLICATION_JSON));
+
+            assertFalse(result.isAvailable(), reply);
+            assertTrue(result.isSafe(), reply);
+            assertEquals(LlmScannerService.UNREADABLE, result.getAnalysis(), reply);
+        }
+        assertEquals(LlmScannerService.UNREADABLE,
+                scanAnswered(withSuccess("<html>Sign in</html>", MediaType.TEXT_HTML)).getAnalysis());
+    }
+
+    @Test
+    void readsAnAnswerWithoutAReasonOrInSeveralParts() {
+        ScanResponse.LlmResult noReason = scanAnswered(withSuccess(
+                answering("{\"status\":\"UNSAFE\"}"), MediaType.APPLICATION_JSON));
+        assertTrue(noReason.isAvailable());
+        assertFalse(noReason.isSafe());
+        assertEquals("The AI gave no reason.", noReason.getAnalysis());
+
+        ScanResponse.LlmResult parts = scanAnswered(withSuccess("""
+                {"candidates":[{"content":{"parts":[{"text":"Let me think.","thought":true},
+                  {"text":"{\\"status\\":\\"SAFE\\","},{"text":"\\"reason\\":\\"Fine.\\"}"}]}}]}""",
+                MediaType.APPLICATION_JSON));
+        assertTrue(parts.isAvailable());
+        assertEquals("Fine.", parts.getAnalysis());
+    }
+
+    @Test
+    void saysWhenTheAiDeclinedToReadTheDocument() {
+        for (String reply : java.util.List.of(
+                "{\"promptFeedback\":{\"blockReason\":\"PROHIBITED_CONTENT\"}}",
+                "{\"candidates\":[{\"finishReason\":\"SAFETY\"}]}")) {
+            ScanResponse.LlmResult result = scanAnswered(withSuccess(reply, MediaType.APPLICATION_JSON));
+
+            assertFalse(result.isAvailable(), reply);
+            assertEquals(LlmScannerService.DECLINED, result.getAnalysis(), reply);
+        }
+    }
+
+    @Test
+    void tellsAnOutageFromARefusalAndFromBeingBusy() {
+        assertEquals(LlmScannerService.UNREACHABLE,
+                scanAnswered(withException(new java.net.SocketTimeoutException("timed out"))).getAnalysis());
+        assertEquals(LlmScannerService.BUSY,
+                scanAnswered(withStatus(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS)).getAnalysis());
+        assertEquals(LlmScannerService.BUSY,
+                scanAnswered(withStatus(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE)).getAnalysis());
+        assertEquals(LlmScannerService.FAILED, scanAnswered(withServerError()).getAnalysis());
+        for (int status : new int[] {400, 401, 403, 404}) {
+            assertEquals(LlmScannerService.REFUSED,
+                    scanAnswered(withStatus(org.springframework.http.HttpStatus.valueOf(status))).getAnalysis());
+        }
+    }
+
+    private ScanResponse.LlmResult scanAnswered(org.springframework.test.web.client.ResponseCreator answer) {
+        server.reset();
+        server.expect(requestTo(ENDPOINT)).andRespond(answer);
+        return service.scan("some text", () -> true);
+    }
+
+    /** Gemini's envelope around the text the model wrote. */
+    private String answering(String text) {
+        return objectMapper.writeValueAsString(java.util.Map.of("candidates", java.util.List.of(
+                java.util.Map.of("content", java.util.Map.of("parts", java.util.List.of(
+                        java.util.Map.of("text", text)))))));
+    }
+
     @Test
     void doesNotRelayUpstreamErrorDetailToTheClient() {
         server.expect(requestTo(ENDPOINT))

@@ -1,6 +1,7 @@
 package com.promptscanner.backend.service;
 
-import tools.jackson.core.type.TypeReference;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.util.DailyAllowance;
@@ -8,8 +9,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +21,7 @@ import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 @Service
@@ -75,6 +79,23 @@ public class LlmScannerService {
     static final String CLIENT_ALLOWANCE_USED =
             "You have used today's AI analyses, so this layer did not run. The other checks still ran. "
                     + "AI analysis is available again after midnight Pacific time.";
+
+    private static final String DID_NOT_RUN = ", so this layer did not run. The other checks still ran.";
+    static final String UNREACHABLE = "The AI analysis service could not be reached" + DID_NOT_RUN;
+    static final String BUSY =
+            "The AI analysis service is busy or over its usage limit" + DID_NOT_RUN + " Try again later.";
+    static final String REFUSED = "The AI analysis service refused this server's request" + DID_NOT_RUN;
+    static final String FAILED = "The AI analysis service had an error" + DID_NOT_RUN;
+    static final String UNREADABLE =
+            "The AI analysis service sent a reply that could not be read, so this layer gave no result. "
+                    + "The other checks still ran.";
+    static final String DECLINED =
+            "The AI analysis service declined to analyse this document, so this layer gave no result. "
+                    + "The other checks still ran.";
+
+    /** Why Gemini stops when it will not answer, as opposed to being cut off. */
+    private static final Set<String> DECLINING_REASONS =
+            Set.of("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION");
 
     /**
      * @param clientAllowance spends one of the caller's own AI analyses, false if
@@ -159,43 +180,68 @@ public class LlmScannerService {
             headers.set("x-goog-api-key", geminiApiKey);
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-            @SuppressWarnings("rawtypes")
-            ResponseEntity<Map> response = restTemplate.postForEntity(url, entity, Map.class);
-            
-            // Basic parsing of Gemini response
-            @SuppressWarnings("unchecked")
-            Map<String, Object> body = response.getBody();
-            if (body != null && body.containsKey("candidates")) {
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> candidates = (List<Map<String, Object>>) body.get("candidates");
-                if (!candidates.isEmpty()) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
-                    if (!parts.isEmpty()) {
-                        String llmResponseJsonStr = (String) parts.get(0).get("text");
-                        
-                        // Parse the JSON string from the LLM
-                        Map<String, String> llmResponse = objectMapper.readValue(llmResponseJsonStr, new TypeReference<Map<String, String>>() {});
-                        
-                        boolean isSafe = "SAFE".equals(llmResponse.get("status"));
-                        return new ScanResponse.LlmResult(isSafe, llmResponse.get("reason"));
-                    }
-                }
-            }
-            
-            return ScanResponse.LlmResult.unavailable("The AI service returned a response that could not be read.");
-
-        } catch (Exception e) {
+            return read(restTemplate.postForEntity(url, entity, JsonNode.class).getBody());
+        } catch (RestClientResponseException e) {
             // The upstream message can carry hostnames and Google's raw error body,
             // so it is logged server-side but never relayed to the browser.
-            log.error("LLM API Error during scan: {}", e.getMessage(), e);
-            // Reporting this as "unsafe" made every document a detection whenever
+            //
+            // None of these is "unsafe": that made every document a detection whenever
             // Gemini was rate limited or down -- measured as a 100% false positive
-            // rate during a burst. An unreachable check is inconclusive, not a hit.
-            return ScanResponse.LlmResult.unavailable(
-                    "The AI analysis service could not be reached, so this layer did not run.");
+            // rate during a burst. A check that did not run is inconclusive, not a hit.
+            log.error("Gemini answered with status {}: {}", e.getStatusCode().value(), e.getMessage());
+            return ScanResponse.LlmResult.unavailable(switch (e.getStatusCode().value()) {
+                case 429, 503 -> BUSY;
+                default -> e.getStatusCode().is4xxClientError() ? REFUSED : FAILED;
+            });
+        } catch (ResourceAccessException e) {
+            log.error("Gemini could not be reached: {}", e.getMessage());
+            return ScanResponse.LlmResult.unavailable(UNREACHABLE);
+        } catch (RestClientException e) {
+            // Answered, but not with JSON
+            log.error("Gemini's reply could not be read: {}", e.getMessage());
+            return ScanResponse.LlmResult.unavailable(UNREADABLE);
+        } catch (RuntimeException e) {
+            log.error("AI analysis failed", e);
+            return ScanResponse.LlmResult.unavailable(FAILED);
+        }
+    }
+
+    /**
+     * The verdict in Gemini's reply. Only a plain SAFE or UNSAFE counts as one:
+     * taking everything but SAFE as unsafe made a cut-off reply a detection.
+     */
+    private ScanResponse.LlmResult read(JsonNode reply) {
+        JsonNode root = reply == null ? objectMapper.missingNode() : reply;
+        JsonNode candidate = root.path("candidates").path(0);
+        StringBuilder text = new StringBuilder();
+        for (JsonNode part : candidate.path("content").path("parts")) {
+            if (part.path("text").isString() && !part.path("thought").asBoolean(false)) {
+                text.append(part.path("text").stringValue());
+            }
+        }
+
+        JsonNode answer = parse(text.toString());
+        String status = answer.path("status").isString() ? answer.path("status").stringValue() : "";
+        if (status.equals("SAFE") || status.equals("UNSAFE")) {
+            JsonNode reason = answer.path("reason");
+            return new ScanResponse.LlmResult(status.equals("SAFE"),
+                    reason.isString() && !reason.stringValue().isBlank()
+                            ? reason.stringValue() : "The AI gave no reason.");
+        }
+
+        // The reply itself may quote the document, so only its outcome is logged
+        String finish = candidate.path("finishReason").asString("");
+        String block = root.path("promptFeedback").path("blockReason").asString("");
+        log.warn("Gemini's reply held no verdict (finish reason '{}', block reason '{}').", finish, block);
+        return ScanResponse.LlmResult.unavailable(
+                !block.isEmpty() || DECLINING_REASONS.contains(finish) ? DECLINED : UNREADABLE);
+    }
+
+    private JsonNode parse(String json) {
+        try {
+            return objectMapper.readTree(json);
+        } catch (JacksonException e) {
+            return objectMapper.missingNode();
         }
     }
 
