@@ -102,12 +102,14 @@ final class CoveredTextCheck {
                             float scale) {
         int inked = 0;
         int showing = 0;
-        for (HighlightingTextStripper.RevealedGlyph glyph : line.glyphs()) {
-            if (glyph.text() == null || glyph.text().isBlank()) {
+        List<org.apache.pdfbox.pdmodel.common.PDRectangle> boxes = line.drawn().glyphs();
+        for (int i = 0; i < line.glyphs().size() && i < boxes.size(); i++) {
+            String text = line.glyphs().get(i).text();
+            if (text == null || text.isBlank()) {
                 continue;
             }
             inked++;
-            if (shows(glyph, ink, scale)) {
+            if (shows(boxes.get(i), ink, scale)) {
                 showing++;
             }
         }
@@ -115,18 +117,18 @@ final class CoveredTextCheck {
     }
 
     /**
-     * Whether the glyph changes any pixel of its own box. The box is trimmed
-     * at the sides, so a visible neighbour's ink doesn't count for it.
+     * Whether the glyph changes any pixel of its box on the drawn page. The box
+     * is trimmed all round, so a visible neighbour's ink doesn't count for it.
      */
-    private static boolean shows(HighlightingTextStripper.RevealedGlyph glyph, PdfPreviewRenderer.TextInk ink,
+    private static boolean shows(org.apache.pdfbox.pdmodel.common.PDRectangle box, PdfPreviewRenderer.TextInk ink,
                                  float scale) {
         BufferedImage with = ink.withText();
-        float height = Math.max(glyph.size(), 1f) * 0.7f;
-        float trim = glyph.width() * 0.15f;
-        int left = Math.round((glyph.x() + trim) * scale);
-        int right = Math.max(left + 1, Math.round((glyph.x() + glyph.width() - trim) * scale));
-        int top = Math.round((glyph.baseline() - height) * scale);
-        int bottom = Math.max(top + 1, Math.round(glyph.baseline() * scale));
+        float trimX = box.getWidth() * 0.15f;
+        float trimY = box.getHeight() * 0.15f;
+        int left = Math.round((box.getLowerLeftX() + trimX) * scale);
+        int right = Math.max(left + 1, Math.round((box.getUpperRightX() - trimX) * scale));
+        int top = Math.round((box.getLowerLeftY() + trimY) * scale);
+        int bottom = Math.max(top + 1, Math.round((box.getUpperRightY() - trimY) * scale));
         int x0 = Math.max(0, left);
         int x1 = Math.min(with.getWidth(), right);
         int y0 = Math.max(0, top);

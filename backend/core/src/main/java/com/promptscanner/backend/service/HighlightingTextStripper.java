@@ -448,7 +448,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 invisibleLines.add(new InvisibleLine(currentPageIndex, computeBoundingBox(glyphs), trimmedText,
                         "Hidden text via " + INVISIBLE_MODE,
                         glyphs.stream().filter(invisible).map(HighlightingTextStripper::revealedGlyph).toList(),
-                        overlaps(glyphs)));
+                        overlaps(glyphs), drawnOf(glyphs)));
             } else if (!trimmedText.isEmpty() && visualObfuscationFindings.size() < MAX_VISUAL_FINDINGS) {
                 visualObfuscationFindings.add(Finding.quoting(
                         "Hidden text via " + String.join(" + ", reasons),
@@ -594,7 +594,123 @@ public class HighlightingTextStripper extends PDFTextStripper {
      *                    sees each one whole
      */
     record InvisibleLine(int pageIndex, PDRectangle box, String text, String description,
-                         List<RevealedGlyph> glyphs, boolean overlapping) {}
+                         List<RevealedGlyph> glyphs, boolean overlapping, Drawn drawn) {}
+
+    /**
+     * Where text sits on the page as it is drawn, for comparing it with a
+     * drawing of the page: the page's own rotation applied, from the top left,
+     * in points. The other coordinates here follow the text's direction, which
+     * is not where a turned line (a figure's axis label, a sideways table, a
+     * page turned with /Rotate) appears in the drawing.
+     *
+     * @param box          around the whole line
+     * @param lineHeight   the text's size, whichever way it runs
+     * @param quarterTurns how far the line is turned anticlockwise in the
+     *                     drawing, in quarter turns: 1 reads bottom to top
+     * @param glyphs       around each glyph, in the order of the line's glyphs
+     */
+    record Drawn(PDRectangle box, float lineHeight, int quarterTurns, List<PDRectangle> glyphs) {}
+
+    private Drawn drawnOf(List<TextPosition> textPositions) {
+        PDRectangle crop = getCurrentPage().getCropBox();
+        int rotation = ((getCurrentPage().getRotation() % 360) + 360) % 360;
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        float lineHeight = 0;
+        int turns = 0;
+        boolean turnsKnown = false;
+        List<PDRectangle> boxes = new ArrayList<>(textPositions.size());
+        for (TextPosition tp : textPositions) {
+            float[] quad = glyphQuad(tp);
+            float gMinX = Float.MAX_VALUE, gMinY = Float.MAX_VALUE, gMaxX = -Float.MAX_VALUE, gMaxY = -Float.MAX_VALUE;
+            float[] drawn = new float[8];
+            for (int i = 0; i < 8; i += 2) {
+                float[] point = toDrawn(quad[i], quad[i + 1], crop.getWidth(), crop.getHeight(), rotation);
+                drawn[i] = point[0];
+                drawn[i + 1] = point[1];
+                gMinX = Math.min(gMinX, point[0]);
+                gMaxX = Math.max(gMaxX, point[0]);
+                gMinY = Math.min(gMinY, point[1]);
+                gMaxY = Math.max(gMaxY, point[1]);
+            }
+            boxes.add(new PDRectangle(gMinX, gMinY, gMaxX - gMinX, gMaxY - gMinY));
+            minX = Math.min(minX, gMinX);
+            maxX = Math.max(maxX, gMaxX);
+            minY = Math.min(minY, gMinY);
+            maxY = Math.max(maxY, gMaxY);
+            lineHeight = Math.max(lineHeight, glyphHeight(tp) + BELOW_BASELINE);
+            if (!turnsKnown && tp.getUnicode() != null && !tp.getUnicode().isBlank()) {
+                // Corners 0 and 1 run along the baseline, in reading order
+                float vx = drawn[2] - drawn[0];
+                float vy = drawn[3] - drawn[1];
+                if (Math.abs(vx) >= Math.abs(vy)) {
+                    turns = vx >= 0 ? 0 : 2;
+                } else {
+                    turns = vy < 0 ? 1 : 3;
+                }
+                turnsKnown = true;
+            }
+        }
+        if (textPositions.isEmpty()) {
+            return new Drawn(new PDRectangle(), 0, 0, boxes);
+        }
+        if (rotation == 0 && turns == 0) {
+            // Level text on an unturned page: the line's own box, as before, so
+            // the comparisons that cleared ordinary documents are unchanged
+            PDRectangle own = computeBoundingBox(textPositions);
+            return new Drawn(own, own.getHeight(), 0, boxes);
+        }
+        return new Drawn(new PDRectangle(minX, minY, maxX - minX, maxY - minY), lineHeight, turns, boxes);
+    }
+
+    /** Room left below the baseline for descenders, as {@link #computeBoundingBox} leaves it. */
+    private static final float BELOW_BASELINE = 2f;
+
+    /** The glyph's height above its baseline, as the text's own coordinates give it. */
+    private static float glyphHeight(TextPosition tp) {
+        float height = tp.getHeightDir();
+        return height > 0 ? height : 0.7f * Math.max(renderedSize(tp), 0.1f);
+    }
+
+    /**
+     * The glyph's outline on the page, from the crop box's lower left, as x,y
+     * pairs: the two ends of its bottom edge, in reading order, then the two
+     * corners above. Level text gets the box {@link #computeBoundingBox} gives
+     * it, so a level line is looked for exactly where it always was.
+     */
+    private static float[] glyphQuad(TextPosition tp) {
+        org.apache.pdfbox.util.Matrix m = tp.getTextMatrix();
+        float[] along = unit(m.getScaleX(), m.getShearY(), 1, 0);
+        float[] up = unit(m.getShearX(), m.getScaleY(), -along[1], along[0]);
+        float width = Math.max(tp.getWidthDirAdj(), 0.1f);
+        float height = glyphHeight(tp);
+        float x = m.getTranslateX() - up[0] * BELOW_BASELINE;
+        float y = m.getTranslateY() - up[1] * BELOW_BASELINE;
+        float rise = height + BELOW_BASELINE;
+        return new float[] {
+                x, y,
+                x + along[0] * width, y + along[1] * width,
+                x + up[0] * rise, y + up[1] * rise,
+                x + along[0] * width + up[0] * rise, y + along[1] * width + up[1] * rise};
+    }
+
+    private static float[] unit(float x, float y, float fallbackX, float fallbackY) {
+        double length = Math.hypot(x, y);
+        return length > 1e-6 ? new float[] {(float) (x / length), (float) (y / length)} : new float[] {fallbackX, fallbackY};
+    }
+
+    /**
+     * A point on the page, from the crop box's lower left, to where it is drawn:
+     * from the top left of the page as shown, after its clockwise rotation.
+     */
+    static float[] toDrawn(float x, float y, float width, float height, int rotation) {
+        float fromTop = height - y;
+        return switch (rotation) {
+            case 90 -> new float[] {height - fromTop, x};
+            case 180 -> new float[] {width - x, height - fromTop};
+            case 270 -> new float[] {fromTop, width - x};
+            default -> new float[] {x, fromTop};
+        };
+    }
 
     /** Lines held back for comparison; past this, they are reported straight away. */
     private static final int MAX_INVISIBLE_LINES = 2_000;
@@ -694,7 +810,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 continue;
             }
             coveredLines.add(new InvisibleLine(currentPageIndex, computeBoundingBox(part), quoted, COVERED,
-                    part.stream().map(HighlightingTextStripper::revealedGlyph).toList(), false));
+                    part.stream().map(HighlightingTextStripper::revealedGlyph).toList(), false, drawnOf(part)));
         }
     }
 
@@ -718,10 +834,11 @@ public class HighlightingTextStripper extends PDFTextStripper {
             return false;
         }
         try {
-            org.apache.pdfbox.util.Matrix matrix = tp.getTextMatrix();
+            // The middle of the glyph, whichever way it runs
+            float[] quad = glyphQuad(tp);
             PDRectangle crop = getCurrentPage().getCropBox();
-            float x = matrix.getTranslateX() + crop.getLowerLeftX() + Math.max(tp.getWidth(), 0f) / 2;
-            float y = matrix.getTranslateY() + crop.getLowerLeftY() + 0.35f * renderedSize(tp);
+            float x = (quad[0] + quad[6]) / 2 + crop.getLowerLeftX();
+            float y = (quad[1] + quad[7]) / 2 + crop.getLowerLeftY();
             for (int i = before; i < fills.size(); i++) {
                 if (++coverWork > MAX_COVER_WORK_PER_PAGE) {
                     coverWorkExceeded = true;

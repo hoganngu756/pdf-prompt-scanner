@@ -167,9 +167,17 @@ final class InvisibleTextCheck {
                 List<OcrWord> words = reader.read(drawn.image(), budget.remaining());
                 float scale = drawn.dpi() / 72f;
                 for (HighlightingTextStripper.InvisibleLine line : page.getValue()) {
-                    double best = mismatch(line.text(), wordsAround(words, line.box(), scale));
+                    // Where the line appears in the drawing, which for a turned
+                    // line (an axis label, a page turned with /Rotate) is not
+                    // where its own coordinates put it
+                    HighlightingTextStripper.Drawn at = line.drawn();
+                    boolean sideways = at.quarterTurns() % 2 == 1;
+                    double best = mismatch(line.text(),
+                            wordsAround(words, at.box(), at.lineHeight(), sideways, scale));
                     if (best > MAX_EDIT_SHARE) {
-                        BufferedImage crop = cropAround(drawn.image(), line.box(), scale);
+                        BufferedImage crop = upright(
+                                cropAround(drawn.image(), at.box(), at.lineHeight(), sideways, scale),
+                                at.quarterTurns());
                         if (crop != null) {
                             if ((maxLineCrops > 0 && crops >= maxLineCrops) || budget.isOutOfTime()) {
                                 // Might have been cleared by reading it on its own
@@ -211,21 +219,68 @@ final class InvisibleTextCheck {
 
     /** Where the line sits on the drawn page, with a margin, or null if that is off the page. */
     static BufferedImage cropAround(BufferedImage page, PDRectangle box, float scale) {
-        float height = Math.max(box.getHeight(), 1f);
-        int x0 = Math.max(0, Math.round((box.getLowerLeftX() - height / 2) * scale));
-        int y0 = Math.max(0, Math.round((box.getLowerLeftY() - height * 0.3f) * scale));
-        int x1 = Math.min(page.getWidth(), Math.round((box.getUpperRightX() + height / 2) * scale));
-        int y1 = Math.min(page.getHeight(), Math.round((box.getUpperRightY() + height * 0.3f) * scale));
+        return cropAround(page, box, box.getHeight(), false, scale);
+    }
+
+    /**
+     * Where the line sits on the drawn page, with a margin, or null if that is
+     * off the page. The margin runs along the line and across it, so a line
+     * running up the page gets its margin above and below.
+     */
+    static BufferedImage cropAround(BufferedImage page, PDRectangle box, float lineHeight, boolean sideways,
+                                    float scale) {
+        float height = Math.max(lineHeight, 1f);
+        float alongX = sideways ? height * 0.3f : height / 2;
+        float alongY = sideways ? height / 2 : height * 0.3f;
+        int x0 = Math.max(0, Math.round((box.getLowerLeftX() - alongX) * scale));
+        int y0 = Math.max(0, Math.round((box.getLowerLeftY() - alongY) * scale));
+        int x1 = Math.min(page.getWidth(), Math.round((box.getUpperRightX() + alongX) * scale));
+        int y1 = Math.min(page.getHeight(), Math.round((box.getUpperRightY() + alongY) * scale));
         return x1 - x0 < 2 || y1 - y0 < 2 ? null : page.getSubimage(x0, y0, x1 - x0, y1 - y0);
+    }
+
+    /**
+     * The crop turned so its line reads left to right, as OCR expects.
+     * {@code quarterTurns} is how far the line is turned anticlockwise.
+     */
+    static BufferedImage upright(BufferedImage crop, int quarterTurns) {
+        int turns = ((quarterTurns % 4) + 4) % 4;
+        if (crop == null || turns == 0) {
+            return crop;
+        }
+        int w = crop.getWidth();
+        int h = crop.getHeight();
+        boolean swap = turns % 2 == 1;
+        BufferedImage out = new BufferedImage(swap ? h : w, swap ? w : h,
+                crop.getType() == 0 ? BufferedImage.TYPE_INT_RGB : crop.getType());
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int rgb = crop.getRGB(x, y);
+                // Turning clockwise undoes the line's anticlockwise turn
+                switch (turns) {
+                    case 1 -> out.setRGB(h - 1 - y, x, rgb);
+                    case 2 -> out.setRGB(w - 1 - x, h - 1 - y, rgb);
+                    default -> out.setRGB(y, w - 1 - x, rgb);
+                }
+            }
+        }
+        return out;
     }
 
     /** The words read where the line sits, allowing for OCR boxes that are a little off. */
     static String wordsAround(List<OcrWord> words, PDRectangle box, float scale) {
-        float height = Math.max(box.getHeight(), 1f);
-        float minX = (box.getLowerLeftX() - height) * scale;
-        float maxX = (box.getUpperRightX() + height) * scale;
-        float minY = (box.getLowerLeftY() - height / 2) * scale;
-        float maxY = (box.getUpperRightY() + height / 2) * scale;
+        return wordsAround(words, box, box.getHeight(), false, scale);
+    }
+
+    static String wordsAround(List<OcrWord> words, PDRectangle box, float lineHeight, boolean sideways,
+                              float scale) {
+        float height = Math.max(lineHeight, 1f);
+        float alongX = sideways ? height / 2 : height;
+        float alongY = sideways ? height : height / 2;
+        float minX = (box.getLowerLeftX() - alongX) * scale;
+        float maxX = (box.getUpperRightX() + alongX) * scale;
+        float minY = (box.getLowerLeftY() - alongY) * scale;
+        float maxY = (box.getUpperRightY() + alongY) * scale;
         StringBuilder around = new StringBuilder();
         for (OcrWord word : words) {
             Rectangle b = word.box();

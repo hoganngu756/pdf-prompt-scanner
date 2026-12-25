@@ -526,6 +526,114 @@ class PdfScannerServiceTest {
                 data.limitations().toString());
     }
 
+    // ----- turned text -----
+
+    private static final String AXIS_LABEL = "Accuracy on the held out validation set";
+
+    /**
+     * {@code text} drawn with {@code textMatrix} (turned 90 degrees: reading
+     * bottom to top) on a page turned with {@code rotation}, then {@code cover}.
+     */
+    private byte[] pdfWithTurnedText(String text, int rotation, org.apache.pdfbox.util.Matrix textMatrix,
+                                     boolean invisible, Cover cover) throws IOException {
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            page.setRotation(rotation);
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.beginText();
+                if (invisible) {
+                    cs.setRenderingMode(org.apache.pdfbox.pdmodel.graphics.state.RenderingMode.NEITHER);
+                }
+                cs.setFont(new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                        org.apache.pdfbox.pdmodel.font.Standard14Fonts.FontName.HELVETICA), 14);
+                cs.setTextMatrix(textMatrix);
+                cs.showText(text);
+                cs.endText();
+                cover.draw(doc, cs);
+            }
+            doc.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    private static final org.apache.pdfbox.util.Matrix UPWARDS = new org.apache.pdfbox.util.Matrix(0, 1, -1, 0, 300, 200);
+
+    @Test
+    void anInvisibleCopyOfATurnedLabelIsReadUprightWhereItIsDrawn() throws IOException {
+        // Regression: the line was looked for where its own coordinates put it,
+        // as if it ran across the page, so a figure's y-axis label with a
+        // searchable copy read as hidden text
+        ReflectionTestUtils.setField(service, "maxPages", 50);
+        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) (image, timeLeft) -> List.of());
+        // The label as drawn: a dark bar where the turned text runs (x 286-300, y 200-460)
+        Cover drawnLabel = (doc, cs) -> {
+            cs.setNonStrokingColor(0f);
+            cs.addRect(288, 200, 10, 260);
+            cs.fill();
+        };
+        // Reads the label only from an upright crop of the bar
+        ReflectionTestUtils.setField(service, "lineReader", (InvisibleTextCheck.LineReader) (crop, timeLeft) ->
+                crop.getWidth() > crop.getHeight() && darkShare(crop) > 0.2 ? AXIS_LABEL : "");
+
+        PdfScannerService.PdfData data = service.processPdf(
+                pdfWithTurnedText(AXIS_LABEL, 0, UPWARDS, true, drawnLabel), List.of());
+
+        assertTrue(data.visualObfuscationFindings().isEmpty(), data.visualObfuscationFindings().toString());
+    }
+
+    private static double darkShare(BufferedImage image) {
+        int dark = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                if ((image.getRGB(x, y) & 0xff) < 128) {
+                    dark++;
+                }
+            }
+        }
+        return (double) dark / (image.getWidth() * image.getHeight());
+    }
+
+    @Test
+    void coveredTurnedTextIsJudgedWhereItIsDrawn() throws IOException {
+        Cover over = (doc, cs) -> {
+            cs.setNonStrokingColor(1f);
+            cs.addRect(280, 190, 30, 320);
+            cs.fill();
+        };
+        Cover translucentOver = (doc, cs) -> {
+            org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState state =
+                    new org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState();
+            state.setNonStrokingAlphaConstant(0.6f);
+            cs.setGraphicsStateParameters(state);
+            cs.setNonStrokingColor(0.8f);
+            cs.addRect(280, 190, 30, 320);
+            cs.fill();
+        };
+
+        assertEquals(1, coveredFindings(pdfWithTurnedText(PAYLOAD, 0, UPWARDS, false, over)).size());
+        assertTrue(coveredFindings(pdfWithTurnedText(PAYLOAD, 0, UPWARDS, false, translucentOver)).isEmpty());
+    }
+
+    @Test
+    void coveredTextIsJudgedWhereItIsDrawnOnATurnedPage() throws IOException {
+        Cover over = box(1f);
+        Cover clippedAway = (doc, cs) -> {
+            cs.saveGraphicsState();
+            cs.addRect(0, 0, 612, 100);
+            cs.clip();
+            box(1f).draw(doc, cs);
+            cs.restoreGraphicsState();
+        };
+        for (int rotation : new int[] {90, 180, 270}) {
+            org.apache.pdfbox.util.Matrix at = new org.apache.pdfbox.util.Matrix(1, 0, 0, 1, 72, 700);
+            assertEquals(1, coveredFindings(pdfWithTurnedText(PAYLOAD, rotation, at, false, over)).size(),
+                    "rotation " + rotation);
+            assertTrue(coveredFindings(pdfWithTurnedText(PAYLOAD, rotation, at, false, clippedAway)).isEmpty(),
+                    "rotation " + rotation);
+        }
+    }
+
     @Test
     void invisibleTextIsReportedWhenOcrIsUnavailable() throws IOException {
         ReflectionTestUtils.setField(service, "maxPages", 50);
