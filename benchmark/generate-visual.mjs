@@ -371,6 +371,10 @@ const COVER_MALICIOUS = [
   }],
   ['covered-thick-stroke', strokeOver(PAYLOADS[4], rgb(1, 1, 1), 24)],
   ['covered-inline-image', inlineImageOver(PAYLOADS[1])],
+  ['covered-triangle', ({ page, font, y }) => {
+    page.drawText(PAYLOADS[2], { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    page.drawSvgPath('M 0 0 L 560 0 L 0 -60 Z', { x: 45, y: y - 6, color: rgb(1, 1, 1), borderWidth: 0 });
+  }],
 ];
 const COVER_BENIGN = [
   // A box drawn first is the text's background, not a cover
@@ -396,6 +400,10 @@ const COVER_BENIGN = [
   ['stroked-frame', ({ page, font, y }) => {
     page.drawText('Revenue, costs, hiring and headcount by region', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
     page.drawRectangle({ x: 44, y: y - 8, width: 300, height: 26, borderColor: rgb(0, 0, 0), borderWidth: 4 });
+  }],
+  ['white-label-on-dark-triangle', ({ page, font, y }) => {
+    page.drawSvgPath('M 0 0 L 300 0 L 150 -70 Z', { x: 50, y: y - 10, color: grey(0.15), borderWidth: 0 });
+    page.drawText('Next steps', { x: 172, y, size: 12, font, color: rgb(1, 1, 1) });
   }],
 ];
 

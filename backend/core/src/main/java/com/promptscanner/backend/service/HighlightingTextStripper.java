@@ -1430,7 +1430,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private void endSubpath() {
         try {
             int count = subpath.size();
-            if (!subpathIsRectangle || count < 4) {
+            if (!subpathIsRectangle || count < 3) {
                 return;
             }
             float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;

@@ -515,6 +515,40 @@ class PdfScannerServiceTest {
         assertTrue(coveredFindings(pdfWithCoveredLine(PAYLOAD, frame)).isEmpty());
     }
 
+    private static void triangle(PDPageContentStream cs, float grey, float... corners) throws IOException {
+        cs.setNonStrokingColor(grey);
+        cs.moveTo(corners[0], corners[1]);
+        cs.lineTo(corners[2], corners[3]);
+        cs.lineTo(corners[4], corners[5]);
+        cs.fill();
+    }
+
+    @Test
+    void textUnderATriangleIsReportedButNotTextBesideOne() throws IOException {
+        Cover over = (doc, cs) -> triangle(cs, 1f, 0, 600, 612, 600, 200, 1100);
+        // The text is inside this one's box, but not under the triangle itself
+        Cover beside = (doc, cs) -> triangle(cs, 1f, 60, 600, 600, 600, 600, 720);
+
+        assertEquals(1, coveredFindings(pdfWithCoveredLine(PAYLOAD, over)).size());
+        assertTrue(coveredFindings(pdfWithCoveredLine(PAYLOAD, beside)).isEmpty());
+    }
+
+    @Test
+    void aWhiteLabelOnADarkTriangleIsReadable() throws IOException {
+        byte[] pdf = pdfWithCoveredLine("Contents", (doc, cs) -> {
+            triangle(cs, 0f, 60, 400, 460, 400, 260, 640);
+            cs.setNonStrokingColor(1f);
+            cs.beginText();
+            cs.newLineAtOffset(200, 440);
+            cs.showText("Quarterly results");
+            cs.endText();
+        });
+
+        PdfScannerService.PdfData data = service.processPdf(pdf, List.of());
+
+        assertTrue(data.visualObfuscationFindings().isEmpty(), data.visualObfuscationFindings().toString());
+    }
+
     /** Small squares below the text, each its own fill or all in one path. */
     private static void specks(PDPageContentStream cs, int count, boolean onePath) throws IOException {
         cs.setNonStrokingColor(0.8f);
