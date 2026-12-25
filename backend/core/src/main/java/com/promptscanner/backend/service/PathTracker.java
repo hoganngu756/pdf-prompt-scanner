@@ -18,6 +18,7 @@ import java.awt.geom.Rectangle2D;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * Follows the operators that build and paint paths and images, which
@@ -27,6 +28,9 @@ final class PathTracker {
 
     private final PDFStreamEngine engine;
     private final PaintedShapes painted;
+    private final BooleanSupplier multiplied;
+    /** Highlighter colours are well below this against white; 21 is black. */
+    private static final float MAX_TINT_CONTRAST = 7f;
 
     /** Rectangles added to the current path, waiting for a paint operator. */
     private final List<Shape> pendingRectangles = new ArrayList<>();
@@ -53,7 +57,7 @@ final class PathTracker {
     private static final int MAX_PENDING_RECTANGLES = 1_000;
 
     /** A shape this opaque hides what is behind it and sets the text's background. */
-    private static final float OPAQUE_ALPHA = 0.5f;
+    static final float OPAQUE_ALPHA = 0.5f;
 
     /**
      * The path being built, in the PDF's own coordinates, for when it is
@@ -69,8 +73,33 @@ final class PathTracker {
     private static final float MIN_COVER_STROKE_PT = 2f;
 
     PathTracker(PDFStreamEngine engine, PaintedShapes painted) {
+        this(engine, painted, null);
+    }
+
+    /**
+     * @param multiplied for content drawn after all the page's text, which can
+     *                   only cover it: tells whether what is painted now is
+     *                   multiplied with what lies beneath, as a highlighter's
+     *                   ink is. Null for the page's own content.
+     */
+    PathTracker(PDFStreamEngine engine, PaintedShapes painted, BooleanSupplier multiplied) {
         this.engine = engine;
         this.painted = painted;
+        this.multiplied = multiplied;
+    }
+
+    private void paint(PaintedShapes.Fill fill) {
+        if (multiplied == null) {
+            painted.addFill(fill);
+            return;
+        }
+        // Multiplied by a pale colour, text keeps its contrast with the page; only
+        // a dark one drowns it
+        boolean tint = multiplied.getAsBoolean() && fill.rgb() != null && fill.rgb().length >= 3
+                && Contrast.againstWhite(fill.rgb()) < MAX_TINT_CONTRAST;
+        if (!tint) {
+            painted.addFill(fill.asCover());
+        }
     }
 
     void startPage() {
@@ -167,7 +196,7 @@ final class PathTracker {
                         }
                         for (Shape shape : pendingRectangles) {
                             float[] b = shape.box();
-                            painted.addFill(new PaintedShapes.Fill(b[0], b[1], b[2], b[3],
+                            paint(new PaintedShapes.Fill(b[0], b[1], b[2], b[3],
                                     rgb != null && !shape.approximate() ? rgb : PaintedShapes.UNKNOWN_BACKGROUND,
                                     shape.polygon()));
                         }
@@ -190,7 +219,7 @@ final class PathTracker {
                         area = new float[] {crop.getLowerLeftX(), crop.getLowerLeftY(),
                                 crop.getUpperRightX(), crop.getUpperRightY()};
                     }
-                    painted.addFill(new PaintedShapes.Fill(area[0], area[1], area[2], area[3], PaintedShapes.UNKNOWN_BACKGROUND, null));
+                    paint(new PaintedShapes.Fill(area[0], area[1], area[2], area[3], PaintedShapes.UNKNOWN_BACKGROUND, null));
                 }
                 // An image drawn under text: its colours are not known, whatever it is for
                 case "Do" -> {
@@ -255,7 +284,7 @@ final class PathTracker {
             minY = Math.min(minY, point.y);
             maxY = Math.max(maxY, point.y);
         }
-        painted.addFill(new PaintedShapes.Fill(minX, minY, maxX, maxY, PaintedShapes.UNKNOWN_BACKGROUND, null));
+        paint(new PaintedShapes.Fill(minX, minY, maxX, maxY, PaintedShapes.UNKNOWN_BACKGROUND, null));
     }
 
     /**
@@ -406,7 +435,7 @@ final class PathTracker {
                 points++;
             }
             if (!painted.hasRoomForPoints(points)) {
-                painted.addFill(new PaintedShapes.Fill(minX, minY, maxX, maxY, PaintedShapes.UNKNOWN_BACKGROUND,
+                paint(new PaintedShapes.Fill(minX, minY, maxX, maxY, PaintedShapes.UNKNOWN_BACKGROUND,
                         null, null, false, true));
                 return;
             }
@@ -419,7 +448,7 @@ final class PathTracker {
         }
         painted.countPoints(points);
         // A stroke's outline is filled by the nonzero rule
-        painted.addFill(new PaintedShapes.Fill(minX, minY, maxX, maxY, PaintedShapes.UNKNOWN_BACKGROUND, null,
+        paint(new PaintedShapes.Fill(minX, minY, maxX, maxY, PaintedShapes.UNKNOWN_BACKGROUND, null,
                 parts.toArray(float[][]::new), false, true));
     }
 
@@ -457,12 +486,12 @@ final class PathTracker {
         int points = pendingRectangles.stream().mapToInt(s -> s.corners().length / 2).sum();
         if (!painted.hasRoomForPoints(points)
                 || pendingRectangles.stream().anyMatch(Shape::approximate)) {
-            painted.addFill(new PaintedShapes.Fill(box[0], box[1], box[2], box[3], PaintedShapes.UNKNOWN_BACKGROUND, null));
+            paint(new PaintedShapes.Fill(box[0], box[1], box[2], box[3], PaintedShapes.UNKNOWN_BACKGROUND, null));
             return;
         }
         painted.countPoints(points);
         float[][] parts = pendingRectangles.stream().map(Shape::corners).toArray(float[][]::new);
-        painted.addFill(new PaintedShapes.Fill(box[0], box[1], box[2], box[3], rgb, null, parts, evenOdd));
+        paint(new PaintedShapes.Fill(box[0], box[1], box[2], box[3], rgb, null, parts, evenOdd));
     }
 
     private static float[] unionOf(List<Shape> shapes) {

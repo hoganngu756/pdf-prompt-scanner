@@ -75,7 +75,7 @@ final class HiddenTextReport {
         invisibleLines.clear();
     }
 
-    static final String COVERED = "Hidden text via text covered by a shape or image drawn over it";
+    static final String COVERED = "Hidden text via text covered by something drawn over it";
 
     /** Lines held back for a drawing of the page; past this, the rest are reported as not checked. */
     private static final int MAX_COVERED_LINES = 500;
@@ -83,7 +83,8 @@ final class HiddenTextReport {
     private int coveredLinesDropped = 0;
 
     /**
-     * Text with an opaque shape or image painted over it after it was drawn.
+     * Text with an opaque shape, image or other text painted over it after it
+     * was drawn, on the page or by an annotation.
      * Not reported yet: the shape may be cut down by a clip, the image may be
      * transparent there, or it may blend rather than cover. The caller draws
      * the page to see, then hands the lines that really are hidden to

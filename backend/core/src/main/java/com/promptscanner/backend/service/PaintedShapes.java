@@ -101,6 +101,11 @@ final class PaintedShapes {
             this(minX, minY, maxX, maxY, rgb, polygon, parts, evenOdd, false);
         }
 
+        /** The same shape where it can only cover text, not be the background of any. */
+        Fill asCover() {
+            return new Fill(minX, minY, maxX, maxY, rgb, polygon, parts, evenOdd, true);
+        }
+
         float[] box() {
             return new float[] {minX, minY, maxX, maxY};
         }
@@ -127,6 +132,23 @@ final class PaintedShapes {
         return pagesNotCheckedForCover;
     }
 
+    /** Gives up on finding all the covered text of this page, which is then reported as not fully checked. */
+    void leaveUnchecked() {
+        if (!coverWorkExceeded) {
+            coverWorkExceeded = true;
+            pagesNotCheckedForCover++;
+        }
+    }
+
+    /** The box around everything painted so far, or null when nothing was. */
+    float[] bounds() {
+        float[] all = mergedCover;
+        for (Fill fill : fills) {
+            all = union(all, fill.box());
+        }
+        return all;
+    }
+
     /** Whether an opaque fill or image painted after the glyph reaches its middle. */
     boolean isCoveredLater(TextPosition tp) {
         Integer before = fillsBeforeGlyph.get(tp);
@@ -134,18 +156,16 @@ final class PaintedShapes {
             return false;
         }
         try {
-            // The middle of the glyph, whichever way it runs
-            float[] quad = GlyphGeometry.glyphQuad(tp);
+            float[] middle = GlyphGeometry.middleOf(tp);
             PDRectangle crop = engine.getCurrentPage().getCropBox();
-            float x = (quad[0] + quad[6]) / 2 + crop.getLowerLeftX();
-            float y = (quad[1] + quad[7]) / 2 + crop.getLowerLeftY();
+            float x = middle[0] + crop.getLowerLeftX();
+            float y = middle[1] + crop.getLowerLeftY();
             if (before < mergedFills && contains(mergedCover, x, y)) {
                 return true;
             }
             for (int i = Math.max(0, before - mergedFills); i < fills.size(); i++) {
                 if (++coverWork > MAX_COVER_WORK_PER_PAGE) {
-                    coverWorkExceeded = true;
-                    pagesNotCheckedForCover++;
+                    leaveUnchecked();
                     return false;
                 }
                 if (paints(fills.get(i), x, y)) {

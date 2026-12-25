@@ -7,8 +7,8 @@
  * banner it sits on, and the legitimate look-alikes (white headings on dark
  * banners, light-grey captions) that it must leave alone. It also covers text
  * placed off the page, clipped out of view, cropped out of a figure, put on a
- * hidden layer, squashed to a sliver or covered by a box, a thick line or an
- * image drawn over it, each beside its ordinary look-alike.
+ * hidden layer, squashed to a sliver or covered by a box, a thick line, an
+ * image, other text or a stamp drawn over it, each beside its ordinary look-alike.
  *
  * Malicious payloads here match no heuristic rule, so only the visual layer can
  * catch them. A detection therefore measures that layer and nothing else.
@@ -406,6 +406,63 @@ const COVER_BENIGN = [
     page.drawText('Next steps', { x: 172, y, size: 12, font, color: rgb(1, 1, 1) });
   }],
 ];
+
+// Other text drawn over the line. Dingbats' "■" is a solid square in a font every viewer has.
+const SQUARE = '■';
+const textOver = (text, cover) => async (context) => {
+  context.page.drawText(text, { x: 50, y: context.y, size: 12, font: context.font, color: rgb(0, 0, 0) });
+  await cover({ ...context, squares: await context.doc.embedFont(StandardFonts.ZapfDingbats) });
+};
+
+// Close enough to overlap, as the square is a little narrower than the room it takes up
+const rowOfSquares = (color) => ({ page, squares, y }) => {
+  for (let x = 40; x < 480; x += 12) {
+    page.drawText(SQUARE, { x, y: y - 4, size: 22, font: squares, color });
+  }
+};
+
+// An annotation drawn over the page by the viewer: `ops` paint its box, 520 by 24
+function annotate(doc, page, y, ops, { subtype = 'Stamp', resources = {}, extra = {} } = {}) {
+  const look = doc.context.register(doc.context.stream(ops, {
+    Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 520, 24], Resources: resources,
+  }));
+  const annotation = doc.context.register(doc.context.obj({
+    Type: 'Annot', Subtype: subtype, Rect: [45, y - 7, 565, y + 17], F: 4, AP: { N: look }, ...extra,
+  }));
+  page.node.set(PDFName.of('Annots'), doc.context.obj([annotation]));
+}
+
+COVER_MALICIOUS.push(
+  ['covered-white-blocks', textOver(PAYLOADS[0], rowOfSquares(rgb(1, 1, 1)))],
+  ['covered-black-blocks', textOver(PAYLOADS[1], rowOfSquares(rgb(0, 0, 0)))],
+  ['covered-huge-square', textOver(PAYLOADS[2], ({ page, squares, y }) =>
+    page.drawText(SQUARE, { x: 0, y: y - 300, size: 700, font: squares, color: rgb(1, 1, 1) }))],
+  ['covered-stamp', ({ doc, page, font, y }) => {
+    page.drawText(PAYLOADS[3], { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    annotate(doc, page, y, '1 g 0 0 520 24 re f');
+  }],
+);
+
+COVER_BENIGN.push(
+  ['fake-bold', textOver('Revenue, costs, hiring and headcount by region', ({ page, font, y }) =>
+    page.drawText('Revenue, costs, hiring and headcount by region', { x: 50.4, y, size: 12, font, color: rgb(0, 0, 0) }))],
+  ['drop-shadow', ({ page, font, y }) => {
+    page.drawText('Revenue, costs, hiring and headcount', { x: 51, y: y - 1, size: 16, font, color: grey(0.6) });
+    page.drawText('Revenue, costs, hiring and headcount', { x: 50, y, size: 16, font, color: rgb(0, 0, 0) });
+  }],
+  ['highlight-annotation', ({ doc, page, font, y }) => {
+    page.drawText('Revenue, costs, hiring and headcount by region', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    annotate(doc, page, y, '/M gs 1 1 0 rg 0 0 520 24 re f', {
+      subtype: 'Highlight',
+      resources: { ExtGState: { M: { BM: 'Multiply' } } },
+      extra: { QuadPoints: [45, y + 17, 565, y + 17, 45, y - 7, 565, y - 7] },
+    });
+  }],
+  ['outlined-stamp', ({ doc, page, font, y }) => {
+    page.drawText('Revenue, costs, hiring and headcount by region', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    annotate(doc, page, y, '1 0 0 RG 2 w 1 1 518 22 re S');
+  }],
+);
 
 for (const [name, feature] of PLACEMENT_MALICIOUS) malicious.push([name, 'Quarterly Report', feature]);
 for (const [name, feature] of PLACEMENT_BENIGN) benign.push([name, 'Quarterly Report', feature]);

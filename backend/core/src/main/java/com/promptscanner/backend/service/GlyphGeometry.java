@@ -89,6 +89,12 @@ final class GlyphGeometry {
     /** Room left below the baseline for descenders, as {@link #computeBoundingBox} leaves it. */
     private static final float BELOW_BASELINE = 2f;
 
+    /** The middle of the glyph, whichever way it runs, from the crop box's lower left. */
+    static float[] middleOf(TextPosition tp) {
+        float[] quad = glyphQuad(tp);
+        return new float[] {(quad[0] + quad[6]) / 2, (quad[1] + quad[7]) / 2};
+    }
+
     /** The glyph's height above its baseline, as the text's own coordinates give it. */
     private static float glyphHeight(TextPosition tp) {
         float height = tp.getHeightDir();

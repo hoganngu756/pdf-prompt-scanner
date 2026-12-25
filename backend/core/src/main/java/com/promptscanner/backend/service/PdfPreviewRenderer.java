@@ -176,41 +176,49 @@ public class PdfPreviewRenderer {
      */
     PageImage renderForReading(PDDocument document, int pageIndex, float wantedDpi, double maxPixels,
                                OperatorBudget budget) throws IOException {
+        return renderWithout(document, pageIndex, new GlyphSet(), wantedDpi, maxPixels, budget);
+    }
+
+    /** Glyphs to leave out of a drawing, known by their place on the page and their code. */
+    static final class GlyphSet {
+        /** Finer than any two glyphs a reader could tell apart. */
+        private static final float PLACES_PER_POINT = 20;
+
+        private record Place(int code, long x, long y) {}
+
+        private final java.util.Set<Place> places = new java.util.HashSet<>();
+
+        void add(PageMarks.RevealedGlyph glyph) {
+            long x = Math.round(glyph.x() * PLACES_PER_POINT);
+            long y = Math.round(glyph.y() * PLACES_PER_POINT);
+            // And the places beside it, as the two readings of the page may round differently
+            for (long column = x - 1; column <= x + 1; column++) {
+                for (long row = y - 1; row <= y + 1; row++) {
+                    places.add(new Place(glyph.code(), column, row));
+                }
+            }
+        }
+
+        boolean contains(org.apache.pdfbox.util.Matrix at, int code) {
+            return !places.isEmpty() && places.contains(new Place(code,
+                    Math.round(at.getTranslateX() * PLACES_PER_POINT), Math.round(at.getTranslateY() * PLACES_PER_POINT)));
+        }
+    }
+
+    /**
+     * Draws one page in greyscale, with the given glyphs left out. Null when the
+     * page cannot be drawn within the pixel or content budget.
+     */
+    PageImage renderWithout(PDDocument document, int pageIndex, GlyphSet leftOut, float wantedDpi,
+                            double maxPixels, OperatorBudget budget) throws IOException {
         float dpi = dpiFor(document.getPage(pageIndex).getMediaBox(), wantedDpi, maxPixels);
         if (dpi == DPI_UNRENDERABLE) {
             return null;
         }
         budget.startPage();
         try {
-            return new PageImage(new BoundedRenderer(document, budget)
+            return new PageImage(new BoundedRenderer(document, budget, leftOut)
                     .renderImageWithDPI(pageIndex, dpi, org.apache.pdfbox.rendering.ImageType.GRAY), dpi);
-        } catch (OperatorBudget.Exceeded e) {
-            return null;
-        }
-    }
-
-    /** One page drawn twice, as it is and with no text, at the same resolution. */
-    record TextInk(BufferedImage withText, BufferedImage withoutText, float dpi) {}
-
-    /**
-     * Draws one page in greyscale twice: as it is, and with no text drawn. Where
-     * a glyph sits, the two differ only if the glyph shows. Null when the page
-     * cannot be drawn within the pixel or content budget.
-     */
-    TextInk renderTextInk(PDDocument document, int pageIndex, float wantedDpi, double maxPixels,
-                          OperatorBudget budget) throws IOException {
-        float dpi = dpiFor(document.getPage(pageIndex).getMediaBox(), wantedDpi, maxPixels);
-        if (dpi == DPI_UNRENDERABLE) {
-            return null;
-        }
-        try {
-            budget.startPage();
-            BufferedImage with = new BoundedRenderer(document, budget, true)
-                    .renderImageWithDPI(pageIndex, dpi, org.apache.pdfbox.rendering.ImageType.GRAY);
-            budget.startPage();
-            BufferedImage without = new BoundedRenderer(document, budget, false)
-                    .renderImageWithDPI(pageIndex, dpi, org.apache.pdfbox.rendering.ImageType.GRAY);
-            return new TextInk(with, without, dpi);
         } catch (OperatorBudget.Exceeded e) {
             return null;
         }
@@ -227,16 +235,16 @@ public class PdfPreviewRenderer {
      */
     private static final class BoundedRenderer extends PDFRenderer {
         private final OperatorBudget budget;
-        private final boolean drawText;
+        private final GlyphSet leftOut;
 
         BoundedRenderer(PDDocument document, OperatorBudget budget) {
-            this(document, budget, true);
+            this(document, budget, new GlyphSet());
         }
 
-        BoundedRenderer(PDDocument document, OperatorBudget budget, boolean drawText) {
+        BoundedRenderer(PDDocument document, OperatorBudget budget, GlyphSet leftOut) {
             super(document);
             this.budget = budget;
-            this.drawText = drawText;
+            this.leftOut = leftOut;
         }
 
         @Override
@@ -252,7 +260,7 @@ public class PdfPreviewRenderer {
                 protected void showFontGlyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
                                              org.apache.pdfbox.pdmodel.font.PDFont font, int code,
                                              org.apache.pdfbox.util.Vector displacement) throws IOException {
-                    if (drawText) {
+                    if (!leftOut.contains(textRenderingMatrix, code)) {
                         super.showFontGlyph(textRenderingMatrix, font, code, displacement);
                     }
                 }
@@ -261,7 +269,7 @@ public class PdfPreviewRenderer {
                 protected void showType3Glyph(org.apache.pdfbox.util.Matrix textRenderingMatrix,
                                               org.apache.pdfbox.pdmodel.font.PDType3Font font, int code,
                                               org.apache.pdfbox.util.Vector displacement) throws IOException {
-                    if (drawText) {
+                    if (!leftOut.contains(textRenderingMatrix, code)) {
                         super.showType3Glyph(textRenderingMatrix, font, code, displacement);
                     }
                 }

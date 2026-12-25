@@ -243,7 +243,7 @@ public class PdfScannerService {
                 limitations.add("Light text over a gradient, pattern, image or very detailed drawing was not checked "
                         + "for hiding: its background colour could not be worked out.");
             }
-            // Text with a shape or image painted over it: drawn to see whether
+            // Text with something painted over it: drawn to see whether
             // the cover really hides it, then compared with the page like
             // invisible text, as a scan may lay its image over its text layer.
             List<HiddenTextReport.InvisibleLine> covered = hiddenText.getCoveredLines();
@@ -256,15 +256,15 @@ public class PdfScannerService {
             }
             if (coveredUnchecked > 0) {
                 limitsReached = true;
-                limitations.add(String.format("%,d %s of text with a shape or image drawn over %s could not be "
+                limitations.add(String.format("%,d %s of text with something drawn over %s could not be "
                                 + "checked within the scan's time and page limits, so %s could not be ruled out "
                                 + "as hidden text.", coveredUnchecked, coveredUnchecked == 1 ? "line" : "lines",
                         coveredUnchecked == 1 ? "it" : "them", coveredUnchecked == 1 ? "it" : "they"));
             }
             if (stripper.getPagesNotCheckedForCover() > 0) {
                 int n = stripper.getPagesNotCheckedForCover();
-                limitations.add(String.format("%,d %s too many shapes to check fully for text hidden beneath them.",
-                        n, n == 1 ? "page has" : "pages have"));
+                limitations.add(String.format("%,d %s too much drawn on %s to check fully for text hidden beneath them.",
+                        n, n == 1 ? "page has" : "pages have", n == 1 ? "it" : "them"));
             }
 
             // Invisible text that repeats what the page draws (a scan's OCR layer,

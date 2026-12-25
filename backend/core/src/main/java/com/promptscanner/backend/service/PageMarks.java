@@ -32,15 +32,19 @@ final class PageMarks {
      *
      * @param along the direction the text runs in
      * @param up    the direction its letters stand in
+     * @param code  the character's code in its font, which with its place tells
+     *              it from every other glyph drawn on the page
      */
-    record RevealedGlyph(float x, float y, float[] along, float[] up, float width, float size, String text) {}
+    record RevealedGlyph(float x, float y, float[] along, float[] up, float width, float size, String text,
+                         int code) {}
 
     static RevealedGlyph revealedGlyph(TextPosition tp, PDPage page) {
         PDRectangle crop = page.getCropBox();
         Matrix m = tp.getTextMatrix();
         return new RevealedGlyph(m.getTranslateX() + crop.getLowerLeftX(), m.getTranslateY() + crop.getLowerLeftY(),
                 GlyphGeometry.alongOf(m), GlyphGeometry.upOf(m), SlantedText.widthOf(tp),
-                GlyphGeometry.renderedSize(tp), tp.getUnicode());
+                GlyphGeometry.renderedSize(tp), tp.getUnicode(),
+                tp.getCharacterCodes().length > 0 ? tp.getCharacterCodes()[0] : -1);
     }
 
     /**

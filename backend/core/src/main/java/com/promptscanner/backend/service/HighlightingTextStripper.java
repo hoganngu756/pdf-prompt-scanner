@@ -13,14 +13,24 @@ import org.apache.pdfbox.contentstream.operator.state.SetLineMiterLimit;
 import org.apache.pdfbox.contentstream.operator.state.SetLineWidth;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType3CharProc;
+import org.apache.pdfbox.pdmodel.font.PDType3Font;
+import org.apache.pdfbox.pdmodel.graphics.blend.BlendMode;
 import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.apache.pdfbox.pdmodel.graphics.form.PDTransparencyGroup;
 import org.apache.pdfbox.pdmodel.graphics.state.RenderingMode;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
+import org.apache.pdfbox.util.Matrix;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.Shape;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.NoninvertibleTransformException;
+import java.awt.geom.Rectangle2D;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.time.Duration;
@@ -117,10 +127,22 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private final PageMarks marks = new PageMarks();
     private final HiddenTextReport hiddenText = new HiddenTextReport(marks);
     private final RuleHighlighter highlighter;
+    private final OverlaidText overlaid = new OverlaidText();
+    private final GlyphInk glyphInk = new GlyphInk(this::inkOfType3);
     private final PaintedShapes painted = new PaintedShapes(this);
     private final PathTracker paths = new PathTracker(this, painted);
     private final ClippedText clipping = new ClippedText(this);
     private final HiddenLayers layers = new HiddenLayers(this, () -> document);
+
+    /**
+     * Where content that is not the page's own is being followed instead: the
+     * drawing of a Type 3 glyph, or an annotation. Null while on the page.
+     */
+    private Aside aside;
+    /** How deep an aside may lead to another: a glyph can be drawn with other glyphs, even itself. */
+    private static final int MAX_ASIDE_DEPTH = 3;
+
+    private record Aside(PathTracker paths, PaintedShapes shapes, int depth) {}
 
     HighlightingTextStripper(List<Pattern> highlightPatterns, OperatorBudget budget) throws IOException {
         this.highlighter = new RuleHighlighter(highlightPatterns, marks);
@@ -169,6 +191,11 @@ public class HighlightingTextStripper extends PDFTextStripper {
     @Override
     protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
         budget.charge();
+        if (aside != null) {
+            aside.paths().track(operator.getName(), operands);
+            super.processOperator(operator, operands);
+            return;
+        }
         paths.track(operator.getName(), operands);
         layers.track(operator.getName(), operands);
         super.processOperator(operator, operands);
@@ -198,6 +225,8 @@ public class HighlightingTextStripper extends PDFTextStripper {
         // clearing here keeps these from growing across the whole document.
         highlighter.startPage();
         painted.startPage();
+        overlaid.startPage();
+        glyphInk.startPage();
         paths.startPage();
         clipping.startPage();
         layers.startPage();
@@ -214,6 +243,19 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     @Override
     protected void processTextPosition(TextPosition text) {
+        if (aside != null) {
+            // Not read here, but it covers what it is drawn on like any shape
+            Shape glyph = coveringInkOf(text);
+            if (glyph != null) {
+                Rectangle2D ink = glyph.getBounds2D();
+                PDRectangle crop = getCurrentPage().getCropBox();
+                aside.shapes().addFill(new PaintedShapes.Fill(
+                        (float) ink.getMinX() + crop.getLowerLeftX(), (float) ink.getMinY() + crop.getLowerLeftY(),
+                        (float) ink.getMaxX() + crop.getLowerLeftX(), (float) ink.getMaxY() + crop.getLowerLeftY(),
+                        PaintedShapes.UNKNOWN_BACKGROUND, null).asCover());
+            }
+            return;
+        }
         // The ceiling is applied BEFORE delegating, because the parent accumulates
         // glyphs for the page in its own list: PDFTextStripper alone, with none of
         // this class involved, dies on a 510 KB page of distinct-position glyphs at
@@ -235,6 +277,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
             characterColors.put(text, rgb);
         }
         painted.glyphDrawn(text);
+        if (!overlaid.glyphDrawn(text, coveringInkOf(text), rgb)) {
+            painted.leaveUnchecked();
+        }
         float[] background = painted.backgroundBehind(text);
         if (background != null) {
             characterBackgrounds.put(text, background);
@@ -355,8 +400,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
         // Covered by something drawn later: held back until a drawing of the
         // page shows whether the cover really hides it (see CoveredTextCheck)
-        if (reasons.isEmpty() && saysSomething) {
-            holdCoveredText(text, textPositions, drawn.and(painted::isCoveredLater));
+        if (!wholeLine && saysSomething) {
+            holdCoveredText(text, textPositions, drawn.and(tp -> !hiddenGlyphs.contains(tp)
+                    && (overlaid.isCovered(tp) || painted.isCoveredLater(tp))));
         }
 
         if (!reasons.isEmpty()) {
@@ -387,6 +433,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     @Override
     protected void writePage() throws IOException {
+        followAnnotations();
         SlantedText.writePage(charactersByArticle, slantedOriginals, super::writePage);
     }
 
@@ -414,22 +461,111 @@ public class HighlightingTextStripper extends PDFTextStripper {
         super.endPage(page);
     }
 
-    private void holdCoveredText(String text, List<TextPosition> textPositions, Predicate<TextPosition> covered) {
-        List<List<TextPosition>> parts = HiddenGlyphs.majorityOf(textPositions, covered)
-                ? List.of(textPositions)
-                : HiddenGlyphs.hiddenRuns(textPositions, covered);
-        for (List<TextPosition> part : parts) {
-            if (!hiddenText.hasRoomForCovered()) {
-                continue;
+    /** The box around what the glyph paints, or null when it is too faint, or not drawn, to hide anything. */
+    private Shape coveringInkOf(TextPosition text) {
+        RenderingMode mode = getGraphicsState().getTextState().getRenderingMode();
+        boolean fills = mode == null || mode.isFill();
+        double alpha = fills ? getGraphicsState().getNonStrokeAlphaConstant() : getGraphicsState().getAlphaConstant();
+        if ((!fills && !mode.isStroke()) || alpha < PathTracker.OPAQUE_ALPHA) {
+            return null;
+        }
+        return glyphInk.boxOf(text);
+    }
+
+    /** Runs a Type 3 glyph's own drawing instructions to see what it paints. */
+    private Rectangle2D inkOfType3(PDType3Font font, int code) throws IOException {
+        PDType3CharProc drawing = font.getCharProc(code);
+        int depth = aside == null ? 1 : aside.depth() + 1;
+        if (drawing == null || depth > MAX_ASIDE_DEPTH) {
+            return null;
+        }
+        PaintedShapes shapes = new PaintedShapes(this);
+        // Undoes the font's own scale, so that one of the glyph's units is a point
+        AffineTransform unscaled;
+        try {
+            unscaled = font.getFontMatrix().createAffineTransform().createInverse();
+        } catch (NoninvertibleTransformException e) {
+            return null;
+        }
+        follow(new Aside(new PathTracker(this, shapes), shapes, depth),
+                () -> processType3Stream(drawing, new Matrix(unscaled)));
+        float[] box = shapes.bounds();
+        return box == null ? null : new Rectangle2D.Float(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+    }
+
+    @FunctionalInterface
+    private interface Drawing {
+        void run() throws IOException;
+    }
+
+    private void follow(Aside content, Drawing drawing) throws IOException {
+        Aside outer = aside;
+        aside = content;
+        try {
+            drawing.run();
+        } finally {
+            aside = outer;
+        }
+    }
+
+    /** Whether the annotation being followed is in a group blended into the page as ink is. */
+    private boolean multipliedGroup;
+
+    private boolean isMultiplied() {
+        BlendMode blend = getGraphicsState().getBlendMode();
+        return multipliedGroup || blend == BlendMode.MULTIPLY || blend == BlendMode.DARKEN;
+    }
+
+    /**
+     * Adds what annotations paint: stamps, comments, form fields and the like are
+     * drawn over the page once all of its own content is, so they can hide text.
+     */
+    private void followAnnotations() throws IOException {
+        if (trackedGlyphs == 0) {
+            return;
+        }
+        try {
+            for (PDAnnotation annotation : getCurrentPage().getAnnotations()) {
+                if (annotation.isHidden() || annotation.isNoView() || annotation.getRectangle() == null) {
+                    continue;
+                }
+                if (annotation.getNormalAppearanceStream() != null) {
+                    follow(new Aside(new PathTracker(this, painted, this::isMultiplied), painted, 1),
+                            () -> showAnnotation(annotation));
+                } else if (DRAWN_BY_VIEWERS.contains(String.valueOf(annotation.getSubtype()))) {
+                    PDRectangle r = annotation.getRectangle();
+                    painted.addFill(new PaintedShapes.Fill(r.getLowerLeftX(), r.getLowerLeftY(),
+                            r.getUpperRightX(), r.getUpperRightY(), PaintedShapes.UNKNOWN_BACKGROUND, null).asCover());
+                }
             }
-            String quoted = part == textPositions ? text.trim() : HiddenGlyphs.textOf(List.of(part));
-            // Figures leave labels under what is drawn over them: the tick
-            // numbers of a plot panel stacked beneath the next, a stray copy
-            // of a box's title. An instruction needs a sentence.
-            if (HiddenGlyphs.wordsIn(quoted) < MIN_COVERED_WORDS) {
-                continue;
+        } catch (OperatorBudget.Exceeded | IOException e) {
+            log.warn("Page {}: its annotations could not all be followed.", getCurrentPageNo());
+            painted.leaveUnchecked();
+        }
+    }
+
+    /** Annotations a viewer draws itself when the file doesn't say how they look. */
+    private static final Set<String> DRAWN_BY_VIEWERS = Set.of("Square", "Circle", "Polygon", "Ink", "Line", "FreeText");
+
+    private void holdCoveredText(String line, List<TextPosition> glyphs, Predicate<TextPosition> covered) {
+        if (glyphs.stream().noneMatch(covered)) {
+            return;
+        }
+        for (List<TextPosition> text : overlaid.asDrawn(glyphs)) {
+            boolean whole = HiddenGlyphs.majorityOf(text, covered);
+            for (List<TextPosition> part : whole ? List.of(text) : HiddenGlyphs.hiddenRuns(text, covered)) {
+                if (!hiddenText.hasRoomForCovered()) {
+                    continue;
+                }
+                String quoted = whole && text.size() == glyphs.size()
+                        ? line.trim() : HiddenGlyphs.textOf(List.of(part));
+                // Figures leave labels under what is drawn over them: the tick
+                // numbers of a plot panel stacked beneath the next, a stray copy
+                // of a box's title. An instruction needs a sentence.
+                if (HiddenGlyphs.wordsIn(quoted) >= MIN_COVERED_WORDS) {
+                    hiddenText.holdCovered(lineOf(part, quoted, HiddenTextReport.COVERED, tp -> true, false));
+                }
             }
-            hiddenText.holdCovered(lineOf(part, quoted, HiddenTextReport.COVERED, tp -> true, false));
         }
     }
 
@@ -490,11 +626,14 @@ public class HighlightingTextStripper extends PDFTextStripper {
 
     @Override
     public void showTransparencyGroup(PDTransparencyGroup group) throws IOException {
+        boolean outerMultiplied = multipliedGroup;
+        multipliedGroup = isMultiplied();
         Runnable leaveBox = clipping.enterForm(group);
         Runnable leaveLayer = layers.enterForm(group.getOptionalContent());
         try {
             super.showTransparencyGroup(group);
         } finally {
+            multipliedGroup = outerMultiplied;
             leaveBox.run();
             leaveLayer.run();
         }
