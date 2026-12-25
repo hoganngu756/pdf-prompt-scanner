@@ -1,11 +1,11 @@
 package com.promptscanner.backend.interceptor;
 
+import com.promptscanner.backend.config.ServerSettings;
 import com.promptscanner.backend.error.RequestRefusedException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -26,26 +26,6 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
      * scan endpoint limits each client by the same address the rate limit uses.
      */
     public static final String CLIENT_ADDRESS = IpRateLimitingInterceptor.class.getName() + ".clientAddress";
-
-    /** Scans are expensive (render + OCR + LLM), so they get a tight budget. */
-    @Value("${app.scan.rate-limit-rpm:10}")
-    private int rateLimitRpm;
-
-    /**
-     * Cheap reads share a separate, roomier budget -- browsing the
-     * tabs issues several requests and must not burn the scan allowance.
-     */
-    @Value("${app.api.rate-limit-rpm:120}")
-    private int apiRateLimitRpm;
-
-    /**
-     * Hops added by proxies in front of this app: 1 for a single Render/CDN layer,
-     * 0 when the app is reached directly (local dev). Entries left of this depth
-     * are client-supplied and are never trusted. Getting this wrong in the "too
-     * high" direction is what makes X-Forwarded-For spoofable, so it is explicit.
-     */
-    @Value("${app.scan.trusted-proxy-count:1}")
-    private int trustedProxyCount;
 
     /** Drop a bucket once it has been full and idle for this long. */
     private static final long BUCKET_TTL_MS = 10 * 60 * 1000L;
@@ -73,6 +53,12 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
      */
     private final javax.crypto.Mac pseudonymKey = newPseudonymKey();
 
+    private final ServerSettings settings;
+
+    public IpRateLimitingInterceptor(ServerSettings settings) {
+        this.settings = settings;
+    }
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
@@ -86,7 +72,7 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
         // only POST this API has, and any POST added later gets the tight
         // budget until someone decides otherwise, which is the safe default.
         boolean isScan = "POST".equalsIgnoreCase(request.getMethod());
-        int limit = isScan ? rateLimitRpm : apiRateLimitRpm;
+        int limit = isScan ? settings.scan().rateLimitRpm() : settings.api().rateLimitRpm();
 
         String ip = getClientIp(request);
         request.setAttribute(CLIENT_ADDRESS, ip);
@@ -118,6 +104,7 @@ public class IpRateLimitingInterceptor implements HandlerInterceptor {
         // With no proxy in front, X-Forwarded-For is purely attacker-controlled and
         // must be ignored outright -- otherwise a direct-exposure deployment is
         // trivially bypassable.
+        int trustedProxyCount = settings.scan().trustedProxyCount();
         if (trustedProxyCount <= 0) {
             return request.getRemoteAddr();
         }

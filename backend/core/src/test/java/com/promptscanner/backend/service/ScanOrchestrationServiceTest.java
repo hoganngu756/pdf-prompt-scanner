@@ -19,7 +19,7 @@ class ScanOrchestrationServiceTest {
     private PdfScannerService.PdfData extracted;
     private ScanResponse.LlmResult llmAnswer = new ScanResponse.LlmResult(true, "Nothing found.");
 
-    private final PdfScannerService pdfScanner = new PdfScannerService(null, null) {
+    private final PdfScannerService pdfScanner = new PdfScannerService(null, null, null, TestSettings.with()) {
         @Override
         public PdfData processPdf(byte[] pdf, List<Pattern> highlightPatterns) {
             return extracted;
@@ -38,7 +38,7 @@ class ScanOrchestrationServiceTest {
         }
     };
 
-    private final LlmScannerService llm = new LlmScannerService(null, null) {
+    private final LlmScannerService llm = new LlmScannerService(null, null, null, TestSettings.with()) {
         @Override
         public ScanResponse.LlmResult scan(String text, java.util.function.BooleanSupplier clientAllowance) {
             return llmAnswer;
@@ -58,7 +58,7 @@ class ScanOrchestrationServiceTest {
         extracting("text", List.of());
         List<String> order = new ArrayList<>();
         ScanOrchestrationService ordered = new ScanOrchestrationService(pdfScanner, heuristics,
-                new LlmScannerService(null, null) {
+                new LlmScannerService(null, null, null, TestSettings.with()) {
                     @Override
                     public ScanResponse.LlmResult scan(String text, java.util.function.BooleanSupplier clientAllowance) {
                         order.add("ai");

@@ -1,12 +1,12 @@
 package com.promptscanner.backend.controller;
 
+import com.promptscanner.backend.config.ServerSettings;
 import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.error.RequestRefusedException;
 import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
 import com.promptscanner.backend.service.ScanOrchestrationService;
 import com.promptscanner.backend.util.DailyAllowance;
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -61,22 +61,13 @@ public class ScanController {
 
     private static final Duration RETRY_SOON = Duration.ofSeconds(10);
 
-    public ScanController(ScanOrchestrationService scanOrchestrationService,
-                          @Value("${app.scan.max-concurrent:2}") int maxConcurrent,
-                          @Value("${app.scan.max-wait:30s}") Duration maxWait,
-                          @Value("${app.scan.max-waiting:10}") int maxWaiting,
-                          @Value("${app.ai.per-client-daily-limit:0}") int aiPerClientDailyLimit) {
-        if (maxConcurrent < 1) {
-            throw new IllegalArgumentException("app.scan.max-concurrent must be at least 1");
-        }
-        if (maxWaiting < 0) {
-            throw new IllegalArgumentException("app.scan.max-waiting must not be negative");
-        }
+    public ScanController(ScanOrchestrationService scanOrchestrationService, ServerSettings settings) {
         this.scanOrchestrationService = scanOrchestrationService;
-        this.scanSlots = new Semaphore(maxConcurrent, true);
-        this.maxWait = maxWait;
-        this.waitingPlaces = new Semaphore(maxWaiting);
-        this.aiPerClient = new DailyAllowance(aiPerClientDailyLimit, MAX_AI_CLIENTS, java.time.Clock.systemUTC());
+        this.scanSlots = new Semaphore(settings.scan().maxConcurrent(), true);
+        this.maxWait = settings.scan().maxWait();
+        this.waitingPlaces = new Semaphore(settings.scan().maxWaiting());
+        this.aiPerClient = new DailyAllowance(settings.ai().perClientDailyLimit(), MAX_AI_CLIENTS,
+                java.time.Clock.systemUTC());
     }
 
     @PostMapping("/scan")

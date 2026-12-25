@@ -61,7 +61,7 @@ class SlantedTextTest {
     private static HighlightingTextStripper stripper(String... patterns) throws IOException {
         HighlightingTextStripper stripper = new HighlightingTextStripper(
                 java.util.Arrays.stream(patterns).map(Pattern::compile).toList(),
-                new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                new OperatorBudget(TestSettings.ENOUGH));
         stripper.setSortByPosition(true);
         return stripper;
     }
@@ -197,7 +197,7 @@ class SlantedTextTest {
             look.setNormalAppearance(appearance);
             stamp.setAppearance(look);
 
-            String text = new AppearanceTextReader(new OperatorBudget(HighlightingTextStripper.TIME_LIMIT))
+            String text = new AppearanceTextReader(new OperatorBudget(TestSettings.ENOUGH))
                     .read(doc.getPage(0), stamp);
 
             assertEquals(String.join(" ", LINES), text.trim().replaceAll("\\s+", " "));

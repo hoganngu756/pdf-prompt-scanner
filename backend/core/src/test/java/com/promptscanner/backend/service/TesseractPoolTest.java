@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class TesseractPoolTest {
 
     private static Optional<String> tessData() {
-        return PdfScannerService.findTessData("", List.of(
+        return TesseractReader.findTessData("", List.of(
                 "/usr/share/tesseract-ocr/5/tessdata", "/usr/share/tesseract-ocr/4.00/tessdata",
                 "/opt/homebrew/share/tessdata", "/usr/local/share/tessdata"));
     }

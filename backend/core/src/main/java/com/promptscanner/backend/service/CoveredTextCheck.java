@@ -32,9 +32,6 @@ final class CoveredTextCheck {
 
     private static final Logger log = LoggerFactory.getLogger(CoveredTextCheck.class);
 
-    /** Pages drawn; covered text on later pages is left unchecked. */
-    static final int MAX_PAGES = 10;
-    static final Duration TIME_LIMIT = Duration.ofSeconds(15);
     /** Enough for a glyph of ordinary size to cover a few pixels; tiny text is judged separately. */
     private static final float DPI = 100f;
     private static final double MAX_PIXELS = 4_000_000d;
@@ -58,7 +55,7 @@ final class CoveredTextCheck {
     private final Duration timeLimit;
     private final int maxPages;
 
-    /** @param maxPages 0 for no limit */
+    /** @param maxPages pages drawn; covered text on later pages is left unchecked. 0 for no limit */
     CoveredTextCheck(PdfPreviewRenderer renderer, Duration timeLimit, int maxPages) {
         this.renderer = renderer;
         this.timeLimit = timeLimit;

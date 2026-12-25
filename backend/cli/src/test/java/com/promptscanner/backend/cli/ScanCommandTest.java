@@ -11,8 +11,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.test.util.ReflectionTestUtils;
-import com.promptscanner.backend.service.PdfScannerService;
+import com.promptscanner.backend.config.ScannerSettings;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -360,23 +359,23 @@ class ScanCommandTest {
 
     @Test
     void theServersLimitsAreLifted() {
-        PdfScannerService scanner = context.getBean(PdfScannerService.class);
+        ScannerSettings settings = context.getBean(ScannerSettings.class);
 
-        assertEquals(0, ReflectionTestUtils.getField(scanner, "maxPages"));
-        assertEquals(0, ReflectionTestUtils.getField(scanner, "maxOcrImages"));
-        assertEquals(0, ReflectionTestUtils.getField(scanner, "invisibleTextMaxPages"));
-        assertEquals(0, ReflectionTestUtils.getField(scanner, "invisibleTextMaxLineCrops"));
-        assertEquals(false, ReflectionTestUtils.getField(scanner, "renderPreviews"));
+        assertEquals(0, settings.scan().maxPages());
+        assertEquals(0, settings.ocr().maxImages());
+        assertEquals(0, settings.invisibleText().maxPages());
+        assertEquals(0, settings.invisibleText().maxLineCrops());
+        assertEquals(0, settings.coveredText().maxPages());
+        assertEquals(false, settings.scan().previews());
         // One deadline for the whole file, in place of the server's few seconds per check
-        assertEquals(Duration.ofSeconds(300), ReflectionTestUtils.getField(scanner, "fileTimeLimit"));
+        assertEquals(Duration.ofSeconds(300), settings.scan().timeLimit());
     }
 
     @Test
     void theTimeLimitReachesTheEngine() {
         try (ConfigurableApplicationContext limited = CliApplication.start(false, "--gemini.api.key=",
                 "--app.scan.time-limit=42s")) {
-            assertEquals(Duration.ofSeconds(42), ReflectionTestUtils.getField(
-                    limited.getBean(PdfScannerService.class), "fileTimeLimit"));
+            assertEquals(Duration.ofSeconds(42), limited.getBean(ScannerSettings.class).scan().timeLimit());
         }
     }
 

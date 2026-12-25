@@ -33,7 +33,6 @@ import java.awt.geom.NoninvertibleTransformException;
 import java.awt.geom.Rectangle2D;
 import java.io.IOException;
 import java.io.StringWriter;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -118,8 +117,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     private int trackedGlyphs = 0;
     private boolean glyphCapReported = false;
 
-    /** Time allowed for extracting the whole document. */
-    static final Duration TIME_LIMIT = Duration.ofSeconds(15);
+    /** For extracting the whole document. */
     private final OperatorBudget budget;
     private int incompletePages = 0;
     private final Map<Integer, Integer> pageStarts = new LinkedHashMap<>();

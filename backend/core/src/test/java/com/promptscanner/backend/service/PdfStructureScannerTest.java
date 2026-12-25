@@ -38,7 +38,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PdfStructureScannerTest {
 
-    private final PdfStructureScanner scanner = new PdfStructureScanner();
+    private interface Scanner {
+        PdfStructureScanner.StructureData scan(PDDocument document);
+    }
+
+    private final Scanner scanner = document -> new PdfStructureScanner().scan(document, TestSettings.ENOUGH);
 
     private PDDocument documentWith(String title, String subject) throws IOException {
         PDDocument doc = new PDDocument();

@@ -28,7 +28,6 @@ import com.promptscanner.backend.util.BoundedStreams;
 import com.promptscanner.backend.util.TextNormalizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -76,14 +75,8 @@ public class PdfStructureScanner {
     private static final int MAX_ANNOTATIONS = 200;
     /** Annotations (and form fields) walked at all, text or not: the work budget. */
     private static final int MAX_ANNOTATIONS_WALKED = 5_000;
-    /** Annotations whose drawn text is read, and the time allowed for all of them. */
+    /** Annotations whose drawn text is read. */
     private static final int MAX_APPEARANCES = 200;
-    @Value("${app.scan.appearance-time-limit:10s}")
-    private java.time.Duration appearanceTimeLimit = java.time.Duration.ofSeconds(10);
-
-    java.time.Duration appearanceTimeLimit() {
-        return appearanceTimeLimit;
-    }
     private static final int MAX_ATTACHMENTS = 50;
     private static final int MAX_ATTACHMENT_BYTES = 256 * 1024;
     private static final int MAX_NAME_TREE_NODES = 1_000;
@@ -132,10 +125,6 @@ public class PdfStructureScanner {
      */
     public record StructureData(String hiddenText, List<Finding> findings, List<String> limitations,
                                 List<TextSection> sections) {}
-
-    public StructureData scan(PDDocument document) {
-        return scan(document, appearanceTimeLimit);
-    }
 
     /** @param appearanceTimeLimit time for reading the text annotations draw */
     public StructureData scan(PDDocument document, java.time.Duration appearanceTimeLimit) {

@@ -3,9 +3,10 @@ package com.promptscanner.backend.service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import com.promptscanner.backend.config.GeminiSettings;
+import com.promptscanner.backend.config.ScannerSettings;
 import com.promptscanner.backend.dto.ScanResponse;
 import com.promptscanner.backend.util.DailyAllowance;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -43,54 +44,20 @@ public class LlmScannerService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
-
-    @Value("${gemini.api.key:}")
-    private String geminiApiKey;
-
-    /** Configurable because Google retires models on its own schedule. */
-    @Value("${gemini.model:" + DEFAULT_MODEL + "}")
-    private String geminiModel = DEFAULT_MODEL;
-
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
+    private final GeminiSettings gemini;
+    /** Shared by the whole server. */
+    private final DailyAllowance dailyAllowance;
+    private final Semaphore callSlots;
 
-    /**
-     * Gemini calls the whole server may make in a day. The key's quota is shared
-     * by everyone, so without a ceiling below it, one visitor could use it up and
-     * leave AI analysis unavailable to all others for the rest of the day, or run
-     * up a bill on a paid key. No limit unless set: the CLI runs on its user's own key.
-     */
-    private DailyAllowance dailyAllowance = DailyAllowance.unlimited();
-
-    @Value("${app.ai.daily-limit:0}")
-    void setDailyLimit(int limit) {
-        dailyAllowance = new DailyAllowance(limit, 1, java.time.Clock.systemUTC());
-    }
-
-    void setDailyAllowance(DailyAllowance allowance) {
-        dailyAllowance = allowance;
-    }
-
-    /**
-     * Gemini calls that may be running at once. A scan gives its slot back before
-     * this layer runs, so nothing else bounds them, and each holds a server thread
-     * and the finished previews until Gemini answers, up to a minute when it is slow.
-     */
-    private Semaphore callSlots = new Semaphore(DEFAULT_MAX_CONCURRENT);
-    private static final int DEFAULT_MAX_CONCURRENT = 4;
-
-    @Value("${app.ai.max-concurrent:" + DEFAULT_MAX_CONCURRENT + "}")
-    void setMaxConcurrent(int limit) {
-        if (limit < 1) {
-            throw new IllegalArgumentException("app.ai.max-concurrent must be at least 1");
-        }
-        callSlots = new Semaphore(limit);
-    }
-
-    public LlmScannerService(RestTemplate restTemplate, ObjectMapper objectMapper) {
+    public LlmScannerService(RestTemplate restTemplate, ObjectMapper objectMapper, GeminiSettings gemini,
+                             ScannerSettings settings) {
         this.restTemplate = restTemplate;
         this.objectMapper = objectMapper;
+        this.gemini = gemini;
+        this.dailyAllowance = new DailyAllowance(settings.ai().dailyLimit(), 1, java.time.Clock.systemUTC());
+        this.callSlots = new Semaphore(settings.ai().maxConcurrent());
     }
 
     static final String CLIENT_ALLOWANCE_USED =
@@ -127,22 +94,21 @@ public class LlmScannerService {
             return new ScanResponse.LlmResult(true, "No text found to scan.");
         }
 
-        if (geminiApiKey == null || geminiApiKey.isEmpty() || geminiApiKey.equals("YOUR_API_KEY_HERE")) {
+        if (!gemini.api().hasKey()) {
             return ScanResponse.LlmResult.unavailable(
                     "AI analysis is not configured: no Gemini API key is set on the server.");
         }
 
         // Not waited for: a scan in line would hold what the cap is there to limit.
         // Taken before the allowances, so being turned away costs nothing.
-        Semaphore slots = callSlots;
-        if (!slots.tryAcquire()) {
+        if (!callSlots.tryAcquire()) {
             log.warn("Every AI analysis slot is taken; skipping the AI layer.");
             return ScanResponse.LlmResult.unavailable(TOO_MANY_RUNNING);
         }
         try {
             return callWithinAllowance(text, clientAllowance);
         } finally {
-            slots.release();
+            callSlots.release();
         }
     }
 
@@ -163,7 +129,7 @@ public class LlmScannerService {
             // The key travels in a header, not the query string. Query strings are
             // routinely captured by proxies, access logs and error reporters; a
             // header keeps the credential out of all of them.
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + geminiModel + ":generateContent";
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + gemini.model() + ":generateContent";
 
             String boundedText = text;
             if (boundedText.length() > MAX_INPUT_CHARS) {
@@ -211,7 +177,7 @@ public class LlmScannerService {
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("x-goog-api-key", geminiApiKey);
+            headers.set("x-goog-api-key", gemini.api().key());
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
             return read(restTemplate.postForEntity(url, entity, JsonNode.class).getBody());

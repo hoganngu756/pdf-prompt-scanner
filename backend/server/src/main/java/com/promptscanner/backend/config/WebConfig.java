@@ -1,29 +1,28 @@
 package com.promptscanner.backend.config;
 
 import com.promptscanner.backend.interceptor.IpRateLimitingInterceptor;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration
+@EnableConfigurationProperties(ServerSettings.class)
 public class WebConfig implements WebMvcConfigurer {
 
-    @Value("${app.cors.allowed-origins}")
-    private String allowedOrigins;
-
+    private final ServerSettings settings;
     private final IpRateLimitingInterceptor ipRateLimitingInterceptor;
 
-    public WebConfig(IpRateLimitingInterceptor ipRateLimitingInterceptor) {
+    public WebConfig(ServerSettings settings, IpRateLimitingInterceptor ipRateLimitingInterceptor) {
+        this.settings = settings;
         this.ipRateLimitingInterceptor = ipRateLimitingInterceptor;
     }
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        String[] origins = allowedOrigins.split(",");
         registry.addMapping("/**")
-                .allowedOrigins(origins)
+                .allowedOrigins(settings.cors().allowedOrigins().toArray(String[]::new))
                 .allowedMethods("GET", "POST", "OPTIONS")
                 .allowedHeaders("*")
                 // The API is public and uses no cookies, so credentialed

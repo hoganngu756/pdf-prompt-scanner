@@ -42,10 +42,6 @@ final class InvisibleTextCheck {
 
     private static final Logger log = LoggerFactory.getLogger(InvisibleTextCheck.class);
 
-    /** Pages drawn and read; invisible text on later pages is left unchecked. */
-    static final int MAX_PAGES = 10;
-    /** Time for drawing and reading all of them. */
-    static final Duration TIME_LIMIT = Duration.ofSeconds(30);
     /** Resolution for reading: small figure labels need more than the preview's. */
     private static final float DPI = 300f;
     private static final double MAX_PIXELS = 12_000_000d;
@@ -82,8 +78,6 @@ final class InvisibleTextCheck {
     private static final int NOISE_MAX_DISTINCT = 8;
     /** Longest line and neighbourhood compared, to keep the comparison bounded. */
     private static final int MAX_COMPARED_CHARS = 2_000;
-    /** Lines read again on their own, across the document. */
-    static final int MAX_LINE_CROPS = 300;
 
     /** One word read from a drawn page, with its box in pixels. */
     record OcrWord(String text, Rectangle box) {}
@@ -112,7 +106,11 @@ final class InvisibleTextCheck {
     private final int maxPages;
     private final int maxLineCrops;
 
-    /** @param maxPages and {@code maxLineCrops}: 0 for no limit */
+    /**
+     * @param timeLimit    for drawing and reading all the pages
+     * @param maxPages     pages drawn and read; invisible text on later pages is left unchecked. 0 for no limit
+     * @param maxLineCrops lines read again on their own, across the document. 0 for no limit
+     */
     InvisibleTextCheck(PdfPreviewRenderer renderer, WordReader reader, LineReader lineReader,
                        Duration timeLimit, int maxPages, int maxLineCrops) {
         this.renderer = renderer;

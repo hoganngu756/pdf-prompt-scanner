@@ -28,7 +28,6 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
@@ -55,11 +54,11 @@ class OverlaidTextTest {
 
     @BeforeEach
     void setUp() {
-        service = new PdfScannerService(new PdfStructureScanner(), new PdfPreviewRenderer());
-        ReflectionTestUtils.setField(service, "maxPages", 50);
         // The page shows none of the hidden words
-        ReflectionTestUtils.setField(service, "wordReader", (InvisibleTextCheck.WordReader) (image, timeLeft) -> List.of());
-        ReflectionTestUtils.setField(service, "lineReader", (InvisibleTextCheck.LineReader) (image, timeLeft) -> "");
+        FakeOcr ocr = new FakeOcr();
+        ocr.words = (image, timeLeft) -> List.of();
+        ocr.lines = (image, timeLeft) -> "";
+        service = new PdfScannerService(new PdfStructureScanner(), new PdfPreviewRenderer(), ocr, TestSettings.with());
     }
 
     private static void show(PDPageContentStream cs, PDFont font, float size, float x, float y, Color colour,
@@ -194,7 +193,7 @@ class OverlaidTextTest {
                 }
             }
             HighlightingTextStripper stripper = new HighlightingTextStripper(
-                    List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                    List.of(), new OperatorBudget(TestSettings.ENOUGH));
             stripper.setSortByPosition(true);
             stripper.getText(doc);
 
@@ -295,7 +294,7 @@ class OverlaidTextTest {
             page.setAnnotations(List.of(highlight));
 
             HighlightingTextStripper stripper = new HighlightingTextStripper(
-                    List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                    List.of(), new OperatorBudget(TestSettings.ENOUGH));
             stripper.setSortByPosition(true);
             stripper.getText(doc);
 
@@ -320,7 +319,7 @@ class OverlaidTextTest {
                 cs.endText();
             }
             HighlightingTextStripper stripper = new HighlightingTextStripper(
-                    List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                    List.of(), new OperatorBudget(TestSettings.ENOUGH));
             stripper.setSortByPosition(true);
 
             assertTimeout(java.time.Duration.ofSeconds(10), () -> stripper.getText(doc));

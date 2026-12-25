@@ -1,5 +1,6 @@
 package com.promptscanner.backend.interceptor;
 
+import com.promptscanner.backend.config.ServerSettings;
 import com.promptscanner.backend.error.RequestRefusedException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,8 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -23,10 +26,13 @@ class IpRateLimitingInterceptorTest {
 
     @BeforeEach
     void setUp() {
-        interceptor = new IpRateLimitingInterceptor();
-        ReflectionTestUtils.setField(interceptor, "rateLimitRpm", SCAN_LIMIT);
-        ReflectionTestUtils.setField(interceptor, "apiRateLimitRpm", 120);
-        ReflectionTestUtils.setField(interceptor, "trustedProxyCount", 1);
+        interceptor = behindProxies(1);
+    }
+
+    private static IpRateLimitingInterceptor behindProxies(int count) {
+        return new IpRateLimitingInterceptor(new ServerSettings(
+                new ServerSettings.Scan(2, 10, Duration.ofSeconds(30), SCAN_LIMIT, count),
+                new ServerSettings.Api(120), new ServerSettings.Ai(0), new ServerSettings.Cors(List.of())));
     }
 
     private boolean request(String method, String uri, String ip) throws Exception {
@@ -157,7 +163,7 @@ class IpRateLimitingInterceptorTest {
     void ignoresForwardedHeaderWhenNoProxyIsTrusted() throws Exception {
         // With nothing in front of the app, X-Forwarded-For is purely caller-supplied;
         // honouring it would let one client claim unlimited identities.
-        ReflectionTestUtils.setField(interceptor, "trustedProxyCount", 0);
+        interceptor = behindProxies(0);
 
         for (int i = 0; i < SCAN_LIMIT; i++) {
             scan("1.1.1." + i);

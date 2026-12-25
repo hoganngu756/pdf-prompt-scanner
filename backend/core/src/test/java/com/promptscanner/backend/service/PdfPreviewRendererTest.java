@@ -207,7 +207,7 @@ class PdfPreviewRendererTest {
                     BufferedImage preview;
                     try (PDDocument hidden = lineOf(crop, rotation, matrix, java.awt.Color.WHITE)) {
                         HighlightingTextStripper stripper = new HighlightingTextStripper(
-                                List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                                List.of(), new OperatorBudget(TestSettings.ENOUGH));
                         stripper.setSortByPosition(true);
                         stripper.getText(hidden);
                         String image = renderer.render(hidden, stripper.getHiddenText().getHighlightsPerPage(),
@@ -314,7 +314,7 @@ class PdfPreviewRendererTest {
                 cs.endText();
             }
             HighlightingTextStripper stripper = new HighlightingTextStripper(
-                    List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                    List.of(), new OperatorBudget(TestSettings.ENOUGH));
             stripper.getText(doc);
             assertEquals(19, stripper.getHiddenText().getRevealedPerPage().get(0).stream()
                     .filter(glyph -> !glyph.text().isBlank()).count());

@@ -40,7 +40,7 @@ class HighlightingTextStripperTest {
 
     private List<Finding> findingsFor(PDDocument doc) throws IOException {
         HighlightingTextStripper stripper = new HighlightingTextStripper(List.of(),
-                    new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                    new OperatorBudget(TestSettings.ENOUGH));
         stripper.setSortByPosition(true);
         stripper.getText(doc);
         return stripper.getHiddenText().getFindings();
@@ -407,7 +407,7 @@ class HighlightingTextStripperTest {
                 cs.endText();
             }
             HighlightingTextStripper stripper = new HighlightingTextStripper(List.of(),
-                    new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                    new OperatorBudget(TestSettings.ENOUGH));
             stripper.setSortByPosition(true);
             stripper.getText(doc);
 
@@ -628,7 +628,7 @@ class HighlightingTextStripperTest {
                 }
             }
             HighlightingTextStripper stripper = new HighlightingTextStripper(patterns,
-                    new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+                    new OperatorBudget(TestSettings.ENOUGH));
             stripper.setSortByPosition(true);
             stripper.getText(doc);
             return stripper.getHiddenText().getHighlightsPerPage().getOrDefault(0, List.of()).size();
