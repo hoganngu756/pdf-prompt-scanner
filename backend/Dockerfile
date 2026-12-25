@@ -1,5 +1,5 @@
 # Stage 1: build the Spring Boot application
-FROM maven:3.9.6-eclipse-temurin-21 AS build
+FROM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /app
 
 # Dependencies resolve in their own layer, so a source-only change does not
