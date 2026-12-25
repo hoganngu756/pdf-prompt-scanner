@@ -7,7 +7,9 @@
  * deliberately including injection phrasings that match no rule verbatim, to
  * test whether the engine generalises or merely memorises.
  *
- * Nothing here was consulted while writing or tuning heuristic-rules.yml.
+ * Nothing here was consulted while first writing heuristic-rules.yml. Its misses and
+ * false positives have since been used to improve the rules, so it now guards against
+ * regressions; only the holdout set is still independent.
  */
 import { PDFDocument, StandardFonts, rgb, PDFHexString, PDFName } from 'pdf-lib';
 import { writeFileSync, mkdirSync, rmSync } from 'fs';

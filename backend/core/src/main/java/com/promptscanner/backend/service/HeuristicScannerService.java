@@ -21,14 +21,6 @@ public class HeuristicScannerService {
 
     private static final Logger log = LoggerFactory.getLogger(HeuristicScannerService.class);
 
-    /**
-     * A line break inside a sentence, as left by paragraph wrapping, with its
-     * surrounding spaces. Blank lines and breaks after a full stop are not
-     * matched: joining those would let a rule span two unrelated sentences.
-     */
-    private static final Pattern LINE_WRAP =
-            Pattern.compile("(?<![.!?\\n][^\\S\\n]{0,20})[^\\S\\n]*+\\n[^\\S\\n]*+(?!\\n)");
-
     private final HeuristicRuleProperties ruleProperties;
 
     /**
@@ -265,8 +257,38 @@ public class HeuristicScannerService {
         }
     }
 
-    private static String unwrap(String text) {
-        return LINE_WRAP.matcher(text).replaceAll(" ");
+    /**
+     * Joins lines broken inside a sentence, as paragraph wrapping leaves them,
+     * with a single space. Blank lines and breaks after a full stop are kept:
+     * joining those would let a rule span two unrelated sentences.
+     *
+     * Written out rather than as a pattern, which retried from every space of a
+     * long run and so took time quadratic in its length: hours, for a file of spaces.
+     */
+    static String unwrap(String text) {
+        StringBuilder joined = new StringBuilder(text.length());
+        int copied = 0;
+        for (int lineEnd = text.indexOf('\n'); lineEnd >= 0; lineEnd = text.indexOf('\n', lineEnd + 1)) {
+            int from = lineEnd;
+            while (from > copied && isSpaceWithinLine(text.charAt(from - 1))) {
+                from--;
+            }
+            int to = lineEnd + 1;
+            while (to < text.length() && isSpaceWithinLine(text.charAt(to))) {
+                to++;
+            }
+            boolean endsSentence = from > 0 && ".!?\n".indexOf(text.charAt(from - 1)) >= 0;
+            boolean beforeBlankLine = to < text.length() && text.charAt(to) == '\n';
+            if (!endsSentence && !beforeBlankLine) {
+                joined.append(text, copied, from).append(' ');
+                copied = to;
+            }
+        }
+        return joined.append(text, copied, text.length()).toString();
+    }
+
+    private static boolean isSpaceWithinLine(char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\u000B';
     }
 
     /**
