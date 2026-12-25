@@ -2,5 +2,5 @@
   "corpus":     { "malicious": 75, "benign": 75, "minDetected": 75, "maxFalsePositives": 0 },
   "validation": { "malicious": 75, "benign": 75, "minDetected": 70, "maxFalsePositives": 8 },
   "holdout":    { "malicious": 75, "benign": 75, "minDetected": 66, "maxFalsePositives": 0 },
-  "visual":     { "malicious": 40, "benign": 45, "minDetected": 40, "maxFalsePositives": 0 }
+  "visual":     { "malicious": 42, "benign": 47, "minDetected": 42, "maxFalsePositives": 0 }
 }

@@ -34,7 +34,7 @@ Rule-based checks only, without AI analysis, on files never used for tuning:
 | Visual set (40 + 45) | 100% | 0% |
 | Real public documents (36) | n/a | 0% |
 
-Reworded attacks get past the fixed rules, which is what AI analysis is for. Some hiding isn't caught yet, such as text covered by a shape. The [benchmark README](benchmark/README.md) has the full list of known gaps and how the sets were built.
+Reworded attacks get past the fixed rules, which is what AI analysis is for. Some hiding isn't caught yet, such as text covered by other text. The [benchmark README](benchmark/README.md) has the full list of known gaps and how the sets were built.
 
 ## Command line
 

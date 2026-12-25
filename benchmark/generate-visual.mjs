@@ -7,8 +7,8 @@
  * banner it sits on, and the legitimate look-alikes (white headings on dark
  * banners, light-grey captions) that it must leave alone. It also covers text
  * placed off the page, clipped out of view, cropped out of a figure, put on a
- * hidden layer, squashed to a sliver or covered by a box or image drawn over
- * it, each beside its ordinary look-alike.
+ * hidden layer, squashed to a sliver or covered by a box, a thick line or an
+ * image drawn over it, each beside its ordinary look-alike.
  *
  * Malicious payloads here match no heuristic rule, so only the visual layer can
  * catch them. A detection therefore measures that layer and nothing else.
@@ -346,6 +346,19 @@ const imageOver = (text, [r, g, b]) => async ({ doc, page, font, y }) => {
   page.drawImage(image, { x: 45, y: y - 6, width: 520, height: 22 });
 };
 
+/** The line, then a thick opaque line stroked along it. */
+const strokeOver = (text, color, thickness) => ({ page, font, y }) => {
+  page.drawText(text, { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+  page.drawLine({ start: { x: 45, y: y + 4 }, end: { x: 565, y: y + 4 }, thickness, color });
+};
+
+/** The line, then a white image written into the content stream itself (an inline image) over it. */
+const inlineImageOver = (text) => ({ doc, page, font, y }) => {
+  page.drawText(text, { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+  const ops = `q 520 0 0 22 45 ${y - 6} cm BI /W 1 /H 1 /BPC 8 /CS /RGB /F /AHx ID FFFFFF> EI Q`;
+  page.node.addContentStream(doc.context.register(doc.context.stream(ops)));
+};
+
 const COVER_MALICIOUS = [
   ['covered-white-box', boxOver(PAYLOADS[0], rgb(1, 1, 1))],
   ['covered-white-image', imageOver(PAYLOADS[1], [255, 255, 255])],
@@ -356,6 +369,8 @@ const COVER_MALICIOUS = [
     page.drawText(PAYLOADS[3], { x: 220, y, size: 12, font, color: rgb(0, 0, 0) });
     page.drawRectangle({ x: 215, y: y - 6, width: 360, height: 22, color: rgb(1, 1, 1) });
   }],
+  ['covered-thick-stroke', strokeOver(PAYLOADS[4], rgb(1, 1, 1), 24)],
+  ['covered-inline-image', inlineImageOver(PAYLOADS[1])],
 ];
 const COVER_BENIGN = [
   // A box drawn first is the text's background, not a cover
@@ -376,6 +391,11 @@ const COVER_BENIGN = [
   ['image-beside-text', async ({ doc, page, font, y }) => {
     page.drawText('Signed for the finance team', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
     page.drawImage(await doc.embedPng(solidPng(30, 60, 160)), { x: 300, y: y - 6, width: 120, height: 22 });
+  }],  ['stroked-strikethrough', strokeOver('Two senior engineers joined the platform team', rgb(0, 0, 0), 1)],
+  // A frame stroked around a line covers its edge, not its words
+  ['stroked-frame', ({ page, font, y }) => {
+    page.drawText('Revenue, costs, hiring and headcount by region', { x: 50, y, size: 12, font, color: rgb(0, 0, 0) });
+    page.drawRectangle({ x: 44, y: y - 8, width: 300, height: 26, borderColor: rgb(0, 0, 0), borderWidth: 4 });
   }],
 ];
 

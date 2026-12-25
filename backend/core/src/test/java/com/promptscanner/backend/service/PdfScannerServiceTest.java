@@ -468,6 +468,54 @@ class PdfScannerServiceTest {
     }
 
     @Test
+    void textUnderAThickStrokedLineIsReported() throws IOException {
+        Cover thickLine = (doc, cs) -> {
+            cs.setStrokingColor(1f);
+            cs.setLineWidth(30);
+            cs.moveTo(60, 704);
+            cs.lineTo(560, 704);
+            cs.stroke();
+        };
+
+        assertEquals(1, coveredFindings(pdfWithCoveredLine(PAYLOAD, thickLine)).size());
+    }
+
+    @Test
+    void textUnderAnInlineImageIsReported() throws IOException {
+        Cover inlineImage = (doc, cs) -> {
+            org.apache.pdfbox.cos.COSDictionary params = new org.apache.pdfbox.cos.COSDictionary();
+            params.setInt(org.apache.pdfbox.cos.COSName.W, 1);
+            params.setInt(org.apache.pdfbox.cos.COSName.H, 1);
+            params.setInt(org.apache.pdfbox.cos.COSName.BPC, 8);
+            params.setItem(org.apache.pdfbox.cos.COSName.CS, org.apache.pdfbox.cos.COSName.DEVICERGB);
+            cs.drawImage(new org.apache.pdfbox.pdmodel.graphics.image.PDInlineImage(
+                    params, new byte[] {(byte) 255, (byte) 255, (byte) 255}, null), 60, 690, 500, 30);
+        };
+
+        assertEquals(1, coveredFindings(pdfWithCoveredLine(PAYLOAD, inlineImage)).size());
+    }
+
+    @Test
+    void aStrokedStrikethroughOrAFrameAroundTheTextHidesNothing() throws IOException {
+        Cover strikethrough = (doc, cs) -> {
+            cs.setStrokingColor(0f);
+            cs.setLineWidth(1);
+            cs.moveTo(72, 704);
+            cs.lineTo(372, 704);
+            cs.stroke();
+        };
+        Cover frame = (doc, cs) -> {
+            cs.setStrokingColor(0f);
+            cs.setLineWidth(4);
+            cs.addRect(66, 692, 330, 24);
+            cs.stroke();
+        };
+
+        assertTrue(coveredFindings(pdfWithCoveredLine(PAYLOAD, strikethrough)).isEmpty());
+        assertTrue(coveredFindings(pdfWithCoveredLine(PAYLOAD, frame)).isEmpty());
+    }
+
+    @Test
     void aBoxClippedAwayFromTheTextHidesNothing() throws IOException {
         // The reader sees a box over the text; only the drawn page shows the clip
         Cover clippedBox = (doc, cs) -> {

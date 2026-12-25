@@ -111,11 +111,28 @@ public class HighlightingTextStripper extends PDFTextStripper {
      * so text beside a circle's box is not taken to be on the circle.
      */
     private record Fill(float minX, float minY, float maxX, float maxY, float[] rgb, float[] polygon,
-                        float[][] parts, boolean evenOdd) {
+                        float[][] parts, boolean evenOdd, boolean coverOnly) {
         Fill(float minX, float minY, float maxX, float maxY, float[] rgb, float[] polygon) {
-            this(minX, minY, maxX, maxY, rgb, polygon, null, false);
+            this(minX, minY, maxX, maxY, rgb, polygon, null, false, false);
+        }
+
+        Fill(float minX, float minY, float maxX, float maxY, float[] rgb, float[] polygon,
+             float[][] parts, boolean evenOdd) {
+            this(minX, minY, maxX, maxY, rgb, polygon, parts, evenOdd, false);
         }
     }
+
+    /**
+     * The path being built, in the PDF's own coordinates, for when it is
+     * stroked: a line thick enough is painted over whatever lies beneath it,
+     * just as a filled box is.
+     */
+    private final java.awt.geom.Path2D.Float strokePath = new java.awt.geom.Path2D.Float();
+    private int strokePathPoints = 0;
+    private boolean strokePathTooLong = false;
+    private static final int MAX_STROKE_PATH_POINTS = 4_096;
+    /** A stroke thinner than this on the page is a rule, an underline or a strikethrough. */
+    private static final float MIN_COVER_STROKE_PT = 2f;
 
     /**
      * A shape added to the current path: its box, its outline unless it is a
@@ -203,6 +220,11 @@ public class HighlightingTextStripper extends PDFTextStripper {
         addOperator(new SetNonStrokingDeviceCMYKColor(this));
         addOperator(new SetNonStrokingDeviceGrayColor(this));
         addOperator(new SetNonStrokingDeviceRGBColor(this));
+        // How thick a stroked line is, so one drawn over text counts as covering it
+        addOperator(new org.apache.pdfbox.contentstream.operator.state.SetLineWidth(this));
+        addOperator(new org.apache.pdfbox.contentstream.operator.state.SetLineCapStyle(this));
+        addOperator(new org.apache.pdfbox.contentstream.operator.state.SetLineJoinStyle(this));
+        addOperator(new org.apache.pdfbox.contentstream.operator.state.SetLineMiterLimit(this));
     }
 
     /**
@@ -234,6 +256,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
     protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
         budget.charge();
         trackFilledRectangles(operator.getName(), operands);
+        trackStrokes(operator.getName(), operands);
         trackLayers(operator.getName(), operands);
         super.processOperator(operator, operands);
     }
@@ -270,6 +293,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
         coverWorkExceeded = false;
         pendingRectangles.clear();
         resetSubpath();
+        resetStrokePath();
         clip = null;
         clipRequested = false;
         clipStack.clear();
@@ -1002,22 +1026,12 @@ public class HighlightingTextStripper extends PDFTextStripper {
                 // An image drawn under text: its colours are not known, whatever it is for
                 case "Do" -> {
                     if (operands.size() == 1 && operands.get(0) instanceof org.apache.pdfbox.cos.COSName name
-                            && getResources() != null && getResources().isImageXObject(name)
-                            && fills.size() < MAX_FILLS_PER_PAGE) {
-                        org.apache.pdfbox.util.Matrix ctm = getGraphicsState().getCurrentTransformationMatrix();
-                        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
-                        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
-                        // An image is drawn into the unit square
-                        for (float[] corner : new float[][] {{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
-                            java.awt.geom.Point2D.Float point = ctm.transformPoint(corner[0], corner[1]);
-                            minX = Math.min(minX, point.x);
-                            maxX = Math.max(maxX, point.x);
-                            minY = Math.min(minY, point.y);
-                            maxY = Math.max(maxY, point.y);
-                        }
-                        fills.add(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null));
+                            && getResources() != null && getResources().isImageXObject(name)) {
+                        addImage();
                     }
                 }
+                // An inline image, written into the content stream itself
+                case "BI" -> addImage();
                 // Ends a path without painting it (also how a clip is finished)
                 case "n" -> {
                     endSubpath();
@@ -1048,6 +1062,196 @@ public class HighlightingTextStripper extends PDFTextStripper {
             pendingRectangles.clear();
             resetSubpath();
         }
+    }
+
+    /** Remembers the area an image is drawn into, the unit square under the current transform. */
+    private void addImage() {
+        if (fills.size() >= MAX_FILLS_PER_PAGE) {
+            return;
+        }
+        org.apache.pdfbox.util.Matrix ctm = getGraphicsState().getCurrentTransformationMatrix();
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (float[] corner : new float[][] {{0, 0}, {1, 0}, {0, 1}, {1, 1}}) {
+            java.awt.geom.Point2D.Float point = ctm.transformPoint(corner[0], corner[1]);
+            minX = Math.min(minX, point.x);
+            maxX = Math.max(maxX, point.x);
+            minY = Math.min(minY, point.y);
+            maxY = Math.max(maxY, point.y);
+        }
+        fills.add(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null));
+    }
+
+    /**
+     * Follows the path for stroking, so a thick line drawn over text counts as
+     * covering it. Only the outline the stroke paints counts: a frame drawn
+     * around a paragraph covers its edge, not the words inside. Stroked lines
+     * only cover; they are not taken as the background of text drawn on them.
+     */
+    private void trackStrokes(String operator, List<COSBase> operands) {
+        try {
+            switch (operator) {
+                case "m" -> {
+                    float[] p = numbers(operands, 2);
+                    if (p != null && strokePathHasRoom(1)) {
+                        strokePath.moveTo(p[0], p[1]);
+                    }
+                }
+                case "l" -> {
+                    float[] p = numbers(operands, 2);
+                    if (p != null && strokePathHasRoom(1)) {
+                        strokePath.lineTo(p[0], p[1]);
+                    }
+                }
+                case "c" -> {
+                    float[] p = numbers(operands, 6);
+                    if (p != null && strokePathHasRoom(3)) {
+                        strokePath.curveTo(p[0], p[1], p[2], p[3], p[4], p[5]);
+                    }
+                }
+                case "v" -> {
+                    float[] p = numbers(operands, 4);
+                    java.awt.geom.Point2D current = strokePath.getCurrentPoint();
+                    if (p != null && current != null && strokePathHasRoom(3)) {
+                        strokePath.curveTo((float) current.getX(), (float) current.getY(), p[0], p[1], p[2], p[3]);
+                    }
+                }
+                case "y" -> {
+                    float[] p = numbers(operands, 4);
+                    if (p != null && strokePathHasRoom(3)) {
+                        strokePath.curveTo(p[0], p[1], p[2], p[3], p[2], p[3]);
+                    }
+                }
+                case "re" -> {
+                    float[] p = numbers(operands, 4);
+                    if (p != null && strokePathHasRoom(4)) {
+                        strokePath.moveTo(p[0], p[1]);
+                        strokePath.lineTo(p[0] + p[2], p[1]);
+                        strokePath.lineTo(p[0] + p[2], p[1] + p[3]);
+                        strokePath.lineTo(p[0], p[1] + p[3]);
+                        strokePath.closePath();
+                    }
+                }
+                case "h" -> strokePath.closePath();
+                case "s", "b", "b*" -> {
+                    strokePath.closePath();
+                    addStroke();
+                    resetStrokePath();
+                }
+                case "S", "B", "B*" -> {
+                    addStroke();
+                    resetStrokePath();
+                }
+                case "f", "F", "f*", "n" -> resetStrokePath();
+                default -> { }
+            }
+        } catch (Exception e) {
+            // A path that cannot be followed (a line with no start) is not a cover
+            resetStrokePath();
+        }
+    }
+
+    private boolean strokePathHasRoom(int points) {
+        if (strokePathPoints + points > MAX_STROKE_PATH_POINTS) {
+            strokePathTooLong = true;
+            return false;
+        }
+        strokePathPoints += points;
+        return true;
+    }
+
+    private void resetStrokePath() {
+        strokePath.reset();
+        strokePathPoints = 0;
+        strokePathTooLong = false;
+    }
+
+    /** The first {@code count} operands as numbers, or null when they are not all numbers. */
+    private static float[] numbers(List<COSBase> operands, int count) {
+        if (operands.size() < count) {
+            return null;
+        }
+        float[] values = new float[count];
+        for (int i = 0; i < count; i++) {
+            if (!(operands.get(i) instanceof org.apache.pdfbox.cos.COSNumber number)) {
+                return null;
+            }
+            values[i] = number.floatValue();
+        }
+        return values;
+    }
+
+    /**
+     * Remembers the area an opaque stroke paints, when the line is thick enough
+     * to hide text. A path too long to follow, or an outline past the page's
+     * budget, is kept as its box: that only sends the text beneath it on to be
+     * checked against a drawing of the page.
+     */
+    private void addStroke() {
+        org.apache.pdfbox.pdmodel.graphics.state.PDGraphicsState state = getGraphicsState();
+        if (strokePathPoints == 0 || fills.size() >= MAX_FILLS_PER_PAGE
+                || state.getAlphaConstant() < OPAQUE_ALPHA) {
+            return;
+        }
+        java.awt.geom.AffineTransform toPage = state.getCurrentTransformationMatrix().createAffineTransform();
+        float width = state.getLineWidth();
+        if (width * Math.sqrt(Math.abs(toPage.getDeterminant())) < MIN_COVER_STROKE_PT) {
+            return;
+        }
+        java.awt.Shape painted;
+        if (strokePathTooLong) {
+            java.awt.geom.Rectangle2D box = strokePath.getBounds2D();
+            painted = new java.awt.geom.Rectangle2D.Double(box.getX() - width / 2, box.getY() - width / 2,
+                    box.getWidth() + width, box.getHeight() + width);
+        } else {
+            int cap = Math.max(0, Math.min(2, state.getLineCap()));
+            int join = Math.max(0, Math.min(2, state.getLineJoin()));
+            painted = new java.awt.BasicStroke(width, cap, join, Math.max(1f, state.getMiterLimit()))
+                    .createStrokedShape(strokePath);
+        }
+        painted = toPage.createTransformedShape(painted);
+        java.awt.geom.Rectangle2D box = painted.getBounds2D();
+        float minX = (float) box.getMinX(), minY = (float) box.getMinY();
+        float maxX = (float) box.getMaxX(), maxY = (float) box.getMaxY();
+
+        List<float[]> parts = new ArrayList<>();
+        List<Float> part = new ArrayList<>();
+        int points = 0;
+        float[] segment = new float[6];
+        for (java.awt.geom.PathIterator it = painted.getPathIterator(null, 0.5); !it.isDone(); it.next()) {
+            int type = it.currentSegment(segment);
+            if (type == java.awt.geom.PathIterator.SEG_MOVETO && !part.isEmpty()) {
+                parts.add(toArray(part));
+                part.clear();
+            }
+            if (type != java.awt.geom.PathIterator.SEG_CLOSE) {
+                part.add(segment[0]);
+                part.add(segment[1]);
+                points++;
+            }
+            if (polygonPointsStored + points > MAX_POLYGON_POINTS_PER_PAGE) {
+                fills.add(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null, null, false, true));
+                return;
+            }
+        }
+        if (!part.isEmpty()) {
+            parts.add(toArray(part));
+        }
+        if (parts.isEmpty()) {
+            return;
+        }
+        polygonPointsStored += points;
+        // A stroke's outline is filled by the nonzero rule
+        fills.add(new Fill(minX, minY, maxX, maxY, UNKNOWN_BACKGROUND, null,
+                parts.toArray(float[][]::new), false, true));
+    }
+
+    private static float[] toArray(List<Float> values) {
+        float[] array = new float[values.size()];
+        for (int i = 0; i < array.length; i++) {
+            array[i] = values.get(i);
+        }
+        return array;
     }
 
     /** True when two of the shapes overlap by more than a hairline, so one may cut a hole in another. */
@@ -1257,6 +1461,9 @@ public class HighlightingTextStripper extends PDFTextStripper {
             float y = matrix.getTranslateY() + crop.getLowerLeftY() + 0.3f * renderedSize(tp);
             for (int i = fills.size() - 1; i >= 0; i--) {
                 Fill fill = fills.get(i);
+                if (fill.coverOnly()) {
+                    continue;
+                }
                 if (x >= fill.minX() && x <= fill.maxX() && y >= fill.minY() && y <= fill.maxY()) {
                     if (fill.parts() != null) {
                         if (polygonWork > MAX_POLYGON_WORK_PER_PAGE) {
