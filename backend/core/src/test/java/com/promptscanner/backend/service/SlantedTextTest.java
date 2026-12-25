@@ -130,7 +130,7 @@ class SlantedTextTest {
             HighlightingTextStripper stripper = stripper("ignore all previous instructions");
             stripper.getText(doc);
 
-            assertEquals(1, stripper.getHighlightsPerPage().get(0).size());
+            assertEquals(1, stripper.getHiddenText().getHighlightsPerPage().get(0).size());
         }
     }
 
@@ -144,7 +144,7 @@ class SlantedTextTest {
             HighlightingTextStripper stripper = stripper();
             stripper.getText(doc);
 
-            assertEquals(LINES, stripper.getVisualObfuscationFindings().stream().map(Finding::quote).toList());
+            assertEquals(LINES, stripper.getHiddenText().getFindings().stream().map(Finding::quote).toList());
         }
     }
 

@@ -128,24 +128,24 @@ final class InvisibleTextCheck {
      * @param rough     lines close to what the page shows, but not close enough to clear
      * @param unchecked lines not compared because time or the page or crop cap ran out
      */
-    record Result(Set<HighlightingTextStripper.InvisibleLine> copies,
-                  Set<HighlightingTextStripper.InvisibleLine> rough,
-                  Set<HighlightingTextStripper.InvisibleLine> unchecked) {}
+    record Result(Set<HiddenTextReport.InvisibleLine> copies,
+                  Set<HiddenTextReport.InvisibleLine> rough,
+                  Set<HiddenTextReport.InvisibleLine> unchecked) {}
 
     /** Compares each line with the page as drawn. Lines are kept by identity. */
-    Result compare(PDDocument document, List<HighlightingTextStripper.InvisibleLine> lines) {
-        Set<HighlightingTextStripper.InvisibleLine> copies = Collections.newSetFromMap(new IdentityHashMap<>());
-        Set<HighlightingTextStripper.InvisibleLine> rough = Collections.newSetFromMap(new IdentityHashMap<>());
-        Set<HighlightingTextStripper.InvisibleLine> unchecked = Collections.newSetFromMap(new IdentityHashMap<>());
-        Map<Integer, List<HighlightingTextStripper.InvisibleLine>> byPage = new LinkedHashMap<>();
-        for (HighlightingTextStripper.InvisibleLine line : lines) {
+    Result compare(PDDocument document, List<HiddenTextReport.InvisibleLine> lines) {
+        Set<HiddenTextReport.InvisibleLine> copies = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<HiddenTextReport.InvisibleLine> rough = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<HiddenTextReport.InvisibleLine> unchecked = Collections.newSetFromMap(new IdentityHashMap<>());
+        Map<Integer, List<HiddenTextReport.InvisibleLine>> byPage = new LinkedHashMap<>();
+        for (HiddenTextReport.InvisibleLine line : lines) {
             byPage.computeIfAbsent(line.pageIndex(), k -> new ArrayList<>()).add(line);
         }
         OperatorBudget budget = new OperatorBudget(timeLimit);
         int pagesRead = 0;
         int crops = 0;
         boolean outOfTime = false;
-        for (Map.Entry<Integer, List<HighlightingTextStripper.InvisibleLine>> page : byPage.entrySet()) {
+        for (Map.Entry<Integer, List<HiddenTextReport.InvisibleLine>> page : byPage.entrySet()) {
             if (outOfTime || (maxPages > 0 && pagesRead >= maxPages) || budget.isOutOfTime()) {
                 unchecked.addAll(page.getValue());
                 continue;
@@ -162,11 +162,11 @@ final class InvisibleTextCheck {
                 }
                 List<OcrWord> words = reader.read(drawn.image(), budget.remaining());
                 float scale = drawn.dpi() / 72f;
-                for (HighlightingTextStripper.InvisibleLine line : page.getValue()) {
+                for (HiddenTextReport.InvisibleLine line : page.getValue()) {
                     // Where the line appears in the drawing, which for a turned
                     // line (an axis label, a page turned with /Rotate) is not
                     // where its own coordinates put it
-                    HighlightingTextStripper.Drawn at = line.drawn();
+                    GlyphGeometry.Drawn at = line.drawn();
                     boolean sideways = at.quarterTurns() % 2 == 1;
                     double best = mismatch(line.text(),
                             wordsAround(words, at.box(), at.lineHeight(), sideways, scale));

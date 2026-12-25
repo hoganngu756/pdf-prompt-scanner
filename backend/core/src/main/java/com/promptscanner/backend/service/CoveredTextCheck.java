@@ -46,8 +46,8 @@ final class CoveredTextCheck {
      * @param hidden    lines the cover really hides
      * @param unchecked lines not checked because time or the page cap ran out
      */
-    record Result(List<HighlightingTextStripper.InvisibleLine> hidden,
-                  List<HighlightingTextStripper.InvisibleLine> unchecked) {}
+    record Result(List<HiddenTextReport.InvisibleLine> hidden,
+                  List<HiddenTextReport.InvisibleLine> unchecked) {}
 
     private final PdfPreviewRenderer renderer;
     private final Duration timeLimit;
@@ -60,16 +60,16 @@ final class CoveredTextCheck {
         this.maxPages = maxPages;
     }
 
-    Result check(PDDocument document, List<HighlightingTextStripper.InvisibleLine> lines) {
-        List<HighlightingTextStripper.InvisibleLine> hidden = new ArrayList<>();
-        List<HighlightingTextStripper.InvisibleLine> unchecked = new ArrayList<>();
-        Map<Integer, List<HighlightingTextStripper.InvisibleLine>> byPage = new LinkedHashMap<>();
-        for (HighlightingTextStripper.InvisibleLine line : lines) {
+    Result check(PDDocument document, List<HiddenTextReport.InvisibleLine> lines) {
+        List<HiddenTextReport.InvisibleLine> hidden = new ArrayList<>();
+        List<HiddenTextReport.InvisibleLine> unchecked = new ArrayList<>();
+        Map<Integer, List<HiddenTextReport.InvisibleLine>> byPage = new LinkedHashMap<>();
+        for (HiddenTextReport.InvisibleLine line : lines) {
             byPage.computeIfAbsent(line.pageIndex(), k -> new ArrayList<>()).add(line);
         }
         OperatorBudget budget = new OperatorBudget(timeLimit);
         int pagesDrawn = 0;
-        for (Map.Entry<Integer, List<HighlightingTextStripper.InvisibleLine>> page : byPage.entrySet()) {
+        for (Map.Entry<Integer, List<HiddenTextReport.InvisibleLine>> page : byPage.entrySet()) {
             if ((maxPages > 0 && pagesDrawn >= maxPages) || budget.isOutOfTime()) {
                 unchecked.addAll(page.getValue());
                 continue;
@@ -84,7 +84,7 @@ final class CoveredTextCheck {
                     continue;
                 }
                 float scale = ink.dpi() / 72f;
-                for (HighlightingTextStripper.InvisibleLine line : page.getValue()) {
+                for (HiddenTextReport.InvisibleLine line : page.getValue()) {
                     if (isHidden(line, ink, scale)) {
                         hidden.add(line);
                     }
@@ -98,7 +98,7 @@ final class CoveredTextCheck {
     }
 
     /** True when most of the line's glyphs leave no mark on the drawn page. */
-    static boolean isHidden(HighlightingTextStripper.InvisibleLine line, PdfPreviewRenderer.TextInk ink,
+    static boolean isHidden(HiddenTextReport.InvisibleLine line, PdfPreviewRenderer.TextInk ink,
                             float scale) {
         int inked = 0;
         int showing = 0;

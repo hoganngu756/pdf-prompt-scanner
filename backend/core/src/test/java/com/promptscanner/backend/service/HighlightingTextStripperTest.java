@@ -43,7 +43,7 @@ class HighlightingTextStripperTest {
                     new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
         stripper.setSortByPosition(true);
         stripper.getText(doc);
-        return stripper.getVisualObfuscationFindings();
+        return stripper.getHiddenText().getFindings();
     }
 
     @Test
@@ -244,8 +244,8 @@ class HighlightingTextStripperTest {
 
     @Test
     void measuresContrastAgainstWhite() {
-        assertEquals(1f, HighlightingTextStripper.contrastAgainstWhite(new float[] {1, 1, 1}), 0.001f);
-        assertEquals(21f, HighlightingTextStripper.contrastAgainstWhite(new float[] {0, 0, 0}), 0.001f);
+        assertEquals(1f, Contrast.againstWhite(new float[] {1, 1, 1}), 0.001f);
+        assertEquals(21f, Contrast.againstWhite(new float[] {0, 0, 0}), 0.001f);
     }
 
     /** A filled rectangle behind one line of text, drawn first, then the text in {@code text} colour. */
@@ -411,7 +411,7 @@ class HighlightingTextStripperTest {
             stripper.setSortByPosition(true);
             stripper.getText(doc);
 
-            assertTrue(stripper.getVisualObfuscationFindings().isEmpty());
+            assertTrue(stripper.getHiddenText().getFindings().isEmpty());
             assertTrue(stripper.hasLightTextOnUnknownBackground(), "reported as unchecked, not as clean");
         }
     }
@@ -558,8 +558,8 @@ class HighlightingTextStripperTest {
 
     @Test
     void measuresContrastBetweenTwoColours() {
-        assertEquals(21f, HighlightingTextStripper.contrast(new float[] {1, 1, 1}, new float[] {0, 0, 0}), 0.001f);
-        assertEquals(1f, HighlightingTextStripper.contrast(new float[] {0.4f, 0.4f, 0.4f},
+        assertEquals(21f, Contrast.between(new float[] {1, 1, 1}, new float[] {0, 0, 0}), 0.001f);
+        assertEquals(1f, Contrast.between(new float[] {0.4f, 0.4f, 0.4f},
                 new float[] {0.4f, 0.4f, 0.4f}), 0.001f);
     }
 
@@ -631,7 +631,7 @@ class HighlightingTextStripperTest {
                     new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
             stripper.setSortByPosition(true);
             stripper.getText(doc);
-            return stripper.getHighlightsPerPage().getOrDefault(0, List.of()).size();
+            return stripper.getHiddenText().getHighlightsPerPage().getOrDefault(0, List.of()).size();
         }
     }
 

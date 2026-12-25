@@ -404,7 +404,7 @@ class PdfScannerServiceTest {
         ReflectionTestUtils.setField(service, "maxPages", 50);
         pageReads("");
         return service.processPdf(pdf, List.of()).visualObfuscationFindings().stream()
-                .filter(f -> f.description().equals(HighlightingTextStripper.COVERED))
+                .filter(f -> f.description().equals(HiddenTextReport.COVERED))
                 .toList();
     }
 
@@ -718,7 +718,7 @@ class PdfScannerServiceTest {
         PdfScannerService.PdfData data = service.processPdf(pdfWithCoveredLine(PAYLOAD, box(1f), 2), List.of());
 
         assertEquals(1, data.visualObfuscationFindings().stream()
-                .filter(f -> f.description().equals(HighlightingTextStripper.COVERED)).count());
+                .filter(f -> f.description().equals(HiddenTextReport.COVERED)).count());
         assertTrue(data.limitsReached());
         assertTrue(data.limitations().stream().anyMatch(l -> l.contains("drawn over it could not be checked")),
                 data.limitations().toString());

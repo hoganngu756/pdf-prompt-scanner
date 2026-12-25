@@ -102,14 +102,14 @@ public class PdfPreviewRenderer {
      *                          that page 1 is rendered when nothing was flagged so
      *                          the user still sees the document.
      */
-    Previews render(PDDocument document, Map<Integer, List<HighlightingTextStripper.Highlight>> highlightsPerPage,
-                    Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage)
+    Previews render(PDDocument document, Map<Integer, List<PageMarks.Highlight>> highlightsPerPage,
+                    Map<Integer, List<PageMarks.RevealedGlyph>> revealedPerPage)
             throws IOException {
         return render(document, highlightsPerPage, revealedPerPage, new OperatorBudget(TIME_LIMIT));
     }
 
-    Previews render(PDDocument document, Map<Integer, List<HighlightingTextStripper.Highlight>> highlightsPerPage,
-                    Map<Integer, List<HighlightingTextStripper.RevealedGlyph>> revealedPerPage,
+    Previews render(PDDocument document, Map<Integer, List<PageMarks.Highlight>> highlightsPerPage,
+                    Map<Integer, List<PageMarks.RevealedGlyph>> revealedPerPage,
                     OperatorBudget budget) throws IOException {
 
         List<Integer> pagesToRender = new ArrayList<>(highlightsPerPage.keySet());
@@ -280,7 +280,7 @@ public class PdfPreviewRenderer {
     }
 
     private void drawHighlights(PDDocument document, PDPage page,
-                                List<HighlightingTextStripper.Highlight> highlights) throws IOException {
+                                List<PageMarks.Highlight> highlights) throws IOException {
         if (highlights.isEmpty()) {
             return;
         }
@@ -292,7 +292,7 @@ public class PdfPreviewRenderer {
             cs.setGraphicsStateParameters(graphicsState);
             cs.setNonStrokingColor(Color.YELLOW);
 
-            for (HighlightingTextStripper.Highlight highlight : highlights) {
+            for (PageMarks.Highlight highlight : highlights) {
                 float[] at = highlight.corners();
                 cs.moveTo(at[0], at[1]);
                 cs.lineTo(at[2], at[3]);
@@ -306,7 +306,7 @@ public class PdfPreviewRenderer {
 
     /** Draws unseen text again in black, on top of its highlight. */
     private void revealGlyphs(PDDocument document, PDPage page,
-                              List<HighlightingTextStripper.RevealedGlyph> glyphs) throws IOException {
+                              List<PageMarks.RevealedGlyph> glyphs) throws IOException {
         if (glyphs.isEmpty()) {
             return;
         }
@@ -314,7 +314,7 @@ public class PdfPreviewRenderer {
         try (PDPageContentStream cs = new PDPageContentStream(
                 document, page, PDPageContentStream.AppendMode.APPEND, true, true)) {
             cs.setNonStrokingColor(Color.BLACK);
-            for (HighlightingTextStripper.RevealedGlyph glyph : glyphs) {
+            for (PageMarks.RevealedGlyph glyph : glyphs) {
                 if (glyph.text() == null || glyph.text().isBlank()) {
                     continue;
                 }

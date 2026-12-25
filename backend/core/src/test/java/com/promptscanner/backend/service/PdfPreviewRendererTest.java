@@ -37,10 +37,10 @@ class PdfPreviewRendererTest {
         return doc;
     }
 
-    private Map<Integer, List<HighlightingTextStripper.Highlight>> flagAll(int pages) {
-        Map<Integer, List<HighlightingTextStripper.Highlight>> highlights = new LinkedHashMap<>();
+    private Map<Integer, List<PageMarks.Highlight>> flagAll(int pages) {
+        Map<Integer, List<PageMarks.Highlight>> highlights = new LinkedHashMap<>();
         for (int i = 0; i < pages; i++) {
-            highlights.put(i, List.of(HighlightingTextStripper.Highlight.of(new PDRectangle(10, 10, 50, 12))));
+            highlights.put(i, List.of(PageMarks.Highlight.of(new PDRectangle(10, 10, 50, 12))));
         }
         return highlights;
     }
@@ -75,8 +75,8 @@ class PdfPreviewRendererTest {
 
     @Test
     void reportsOneBasedSourcePageNumbersAlignedWithTheImages() throws IOException {
-        Map<Integer, List<HighlightingTextStripper.Highlight>> highlights = new LinkedHashMap<>();
-        highlights.put(2, List.of(HighlightingTextStripper.Highlight.of(new PDRectangle(10, 10, 50, 12))));
+        Map<Integer, List<PageMarks.Highlight>> highlights = new LinkedHashMap<>();
+        highlights.put(2, List.of(PageMarks.Highlight.of(new PDRectangle(10, 10, 50, 12))));
 
         try (PDDocument doc = documentOf(4, PDRectangle.LETTER)) {
             PdfPreviewRenderer.Previews previews = renderer.render(doc, highlights, Map.of());
@@ -210,8 +210,8 @@ class PdfPreviewRendererTest {
                                 List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
                         stripper.setSortByPosition(true);
                         stripper.getText(hidden);
-                        String image = renderer.render(hidden, stripper.getHighlightsPerPage(),
-                                stripper.getRevealedPerPage()).imagesBase64().get(0);
+                        String image = renderer.render(hidden, stripper.getHiddenText().getHighlightsPerPage(),
+                                stripper.getHiddenText().getRevealedPerPage()).imagesBase64().get(0);
                         preview = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(
                                 java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
                     }

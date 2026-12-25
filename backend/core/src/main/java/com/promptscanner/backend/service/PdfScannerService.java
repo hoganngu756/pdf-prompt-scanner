@@ -238,6 +238,7 @@ public class PdfScannerService {
                         "Text on %,d %s was not fully extracted because the content is too complex to process.",
                         stripper.getIncompletePages(), stripper.getIncompletePages() == 1 ? "page" : "pages"));
             }
+            HiddenTextReport hiddenText = stripper.getHiddenText();
             if (stripper.hasLightTextOnUnknownBackground()) {
                 limitations.add("Light text over a gradient, pattern, image or very detailed drawing was not checked "
                         + "for hiding: its background colour could not be worked out.");
@@ -245,12 +246,12 @@ public class PdfScannerService {
             // Text with a shape or image painted over it: drawn to see whether
             // the cover really hides it, then compared with the page like
             // invisible text, as a scan may lay its image over its text layer.
-            List<HighlightingTextStripper.InvisibleLine> covered = stripper.getCoveredLines();
-            int coveredUnchecked = stripper.getCoveredLinesDropped();
+            List<HiddenTextReport.InvisibleLine> covered = hiddenText.getCoveredLines();
+            int coveredUnchecked = hiddenText.getCoveredLinesDropped();
             if (!covered.isEmpty()) {
                 CoveredTextCheck.Result drawn = new CoveredTextCheck(previewRenderer,
                         time.forCheck(coveredTextTimeLimit), coveredTextMaxPages).check(document, covered);
-                stripper.holdForComparison(drawn.hidden());
+                hiddenText.holdForComparison(drawn.hidden());
                 coveredUnchecked += drawn.unchecked().size();
             }
             if (coveredUnchecked > 0) {
@@ -268,13 +269,13 @@ public class PdfScannerService {
 
             // Invisible text that repeats what the page draws (a scan's OCR layer,
             // outlined figure labels) is a searchable copy, not hidden text.
-            List<HighlightingTextStripper.InvisibleLine> invisible = stripper.getInvisibleLines();
+            List<HiddenTextReport.InvisibleLine> invisible = hiddenText.getInvisibleLines();
             if (!invisible.isEmpty()) {
                 InvisibleTextCheck.Result compared =
                         new InvisibleTextCheck(previewRenderer, wordReader, lineReader,
                                 time.forCheck(invisibleTextTimeLimit),
                                 invisibleTextMaxPages, invisibleTextMaxLineCrops).compare(document, invisible);
-                stripper.reportInvisibleLines(line -> compared.copies().contains(line)
+                hiddenText.reportInvisibleLines(line -> compared.copies().contains(line)
                         || compared.rough().contains(line) || compared.unchecked().contains(line));
                 if (!compared.rough().isEmpty()) {
                     int n = compared.rough().size();
@@ -291,8 +292,8 @@ public class PdfScannerService {
                             n == 1 ? "it" : "they", n == 1 ? "Its text was" : "Their text was"));
                 }
             }
-            List<Finding> visualFindings = stripper.getVisualObfuscationFindings();
-            Map<Integer, List<HighlightingTextStripper.Highlight>> highlightsPerPage = stripper.getHighlightsPerPage();
+            List<Finding> visualFindings = hiddenText.getFindings();
+            Map<Integer, List<PageMarks.Highlight>> highlightsPerPage = hiddenText.getHighlightsPerPage();
 
             // Metadata, annotations and bookmarks never appear in the page content
             // stream, so they are recovered separately and appended below.
@@ -319,7 +320,7 @@ public class PdfScannerService {
             }
 
             PdfPreviewRenderer.Previews previews = renderPreviews
-                    ? previewRenderer.render(document, highlightsPerPage, stripper.getRevealedPerPage())
+                    ? previewRenderer.render(document, highlightsPerPage, hiddenText.getRevealedPerPage())
                     : new PdfPreviewRenderer.Previews(List.of(), List.of());
 
             return new PdfData(extractedText, previews.imagesBase64(), visualFindings,
