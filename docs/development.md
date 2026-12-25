@@ -54,7 +54,7 @@ On every pull request and push to `main`, CI runs both test suites, a lint and t
 | `APP_SCAN_MAXWAIT` | `30s` | How long a queued scan waits before a "busy" reply |
 | `TRUSTED_PROXY_COUNT` | `1` | Proxies in front of the server; `0` locally |
 | `ALLOWED_ORIGINS` | localhost and the Vercel URL | Sites allowed to call the API |
-| `VITE_API_BASE_URL` | `http://localhost:8080/api` | Frontend's pointer to the backend |
+| `VITE_API_BASE_URL` | `http://localhost:8080/api` | Frontend's pointer to the backend. On Vercel, also put its address in `connect-src` in `frontend/vercel.json`, or browsers will block it |
 
 Set a daily AI limit to `0` to turn it off. Once a limit is reached, scans still run without AI analysis and come back Inconclusive. The limits renew at midnight Pacific time, with Google's quota.
 
