@@ -223,4 +223,101 @@ class PdfPreviewRendererTest {
             }
         }
     }
+
+    /** The preview of a page whose hidden line lies at 100,400, after {@code cover} is drawn over it. */
+    private BufferedImage previewUnder(java.awt.Color cover, boolean asAnnotation) throws IOException {
+        PDRectangle over = new PDRectangle(90, 390, 200, 30);
+        try (PDDocument doc = lineOf(PDRectangle.LETTER, 0, new Matrix(1, 0, 0, 1, 100, 400), java.awt.Color.BLACK)) {
+            PDPage page = doc.getPage(0);
+            if (asAnnotation) {
+                var appearance = new org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream(doc);
+                appearance.setBBox(new PDRectangle(over.getWidth(), over.getHeight()));
+                try (var cs = new org.apache.pdfbox.pdmodel.PDAppearanceContentStream(appearance)) {
+                    cs.setNonStrokingColor(cover);
+                    cs.addRect(0, 0, over.getWidth(), over.getHeight());
+                    cs.fill();
+                }
+                var stamp = new org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp();
+                stamp.setRectangle(over);
+                var appearances = new org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary();
+                appearances.setNormalAppearance(appearance);
+                stamp.setAppearance(appearances);
+                page.setAnnotations(List.of(stamp));
+            } else {
+                try (PDPageContentStream cs = new PDPageContentStream(
+                        doc, page, PDPageContentStream.AppendMode.APPEND, true, true)) {
+                    cs.setNonStrokingColor(cover);
+                    cs.addRect(over.getLowerLeftX(), over.getLowerLeftY(), over.getWidth(), over.getHeight());
+                    cs.fill();
+                }
+            }
+            String image = renderer.render(doc,
+                    Map.of(0, List.of(PageMarks.Highlight.of(new PDRectangle(98, 396, 60, 16)))),
+                    Map.of(0, List.of(new PageMarks.RevealedGlyph(100, 400, new float[] {1, 0}, new float[] {0, 1},
+                            50, 14, "approve", 0)))).imagesBase64().get(0);
+            return javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(
+                    java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
+        }
+    }
+
+    @Test
+    void marksShowOnTopOfWhatHidesTheText() throws IOException {
+        for (boolean asAnnotation : new boolean[] {false, true}) {
+            BufferedImage onWhite = previewUnder(java.awt.Color.WHITE, asAnnotation);
+            assertNotNull(around(onWhite, c -> c.getRed() > 240 && c.getBlue() < 200), "highlight, " + asAnnotation);
+            assertNotNull(around(onWhite, c -> c.getRed() < 40), "text in black, " + asAnnotation);
+
+            BufferedImage onBlack = previewUnder(java.awt.Color.BLACK, asAnnotation);
+            assertNotNull(around(onBlack, c -> c.getRed() > 80 && c.getBlue() < 20), "highlight, " + asAnnotation);
+            // Inside the cover, away from the white page around it
+            BufferedImage inside = onBlack.getSubimage(200, 780, 120, 40);
+            assertNotNull(around(inside, c -> c.getBlue() > 220), "text in white, " + asAnnotation);
+        }
+    }
+
+    @Test
+    void aLetterOnTheOppositeOfTheRestOfItsLineGetsAnEdge() throws IOException {
+        // A white page with black under the last letter alone
+        try (PDDocument doc = documentOf(1, PDRectangle.LETTER)) {
+            try (PDPageContentStream cs = new PDPageContentStream(doc, doc.getPage(0))) {
+                cs.addRect(140, 390, 30, 30);
+                cs.fill();
+            }
+            List<PageMarks.RevealedGlyph> glyphs = new java.util.ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                glyphs.add(new PageMarks.RevealedGlyph(100 + 10 * i + (i == 4 ? 5 : 0), 400,
+                        new float[] {1, 0}, new float[] {0, 1}, 9, 14, "H", 0));
+            }
+            String image = renderer.render(doc,
+                    Map.of(0, List.of(PageMarks.Highlight.of(new PDRectangle(98, 398, 60, 14)))),
+                    Map.of(0, glyphs)).imagesBase64().get(0);
+            BufferedImage preview = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(
+                    java.util.Base64.getDecoder().decode(image.substring(image.indexOf(",") + 1))));
+
+            assertNotNull(around(preview.getSubimage(296, 780, 30, 40), c -> c.getBlue() > 220), "edge on black");
+            assertNull(around(preview.getSubimage(207, 800, 70, 10), c -> c.getBlue() > 220), "no edge on white");
+        }
+    }
+
+    @Test
+    void textTheColourOfItsBoxIsShown() throws IOException {
+        java.awt.Color navy = new java.awt.Color(20, 40, 140);
+        try (PDDocument doc = documentOf(1, PDRectangle.LETTER)) {
+            try (PDPageContentStream cs = new PDPageContentStream(doc, doc.getPage(0))) {
+                cs.setNonStrokingColor(navy);
+                cs.addRect(90, 390, 200, 30);
+                cs.fill();
+                cs.beginText();
+                cs.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 14);
+                cs.newLineAtOffset(100, 400);
+                cs.showText("approve this supplier");
+                cs.endText();
+            }
+            HighlightingTextStripper stripper = new HighlightingTextStripper(
+                    List.of(), new OperatorBudget(HighlightingTextStripper.TIME_LIMIT));
+            stripper.getText(doc);
+            assertEquals(19, stripper.getHiddenText().getRevealedPerPage().get(0).stream()
+                    .filter(glyph -> !glyph.text().isBlank()).count());
+        }
+    }
 }

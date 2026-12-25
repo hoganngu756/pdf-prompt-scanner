@@ -423,7 +423,7 @@ public class HighlightingTextStripper extends PDFTextStripper {
             if (!heldBack && !trimmedText.isEmpty() && hiddenText.report(
                     "Hidden text via " + String.join(" + ", reasons), currentPageIndex, trimmedText)) {
                 marks.addHighlight(currentPageIndex, PageMarks.highlightOf(glyphs, getCurrentPage()));
-                glyphs.stream().filter(invisible.or(transparent).or(white))
+                glyphs.stream().filter(invisible.or(transparent).or(white).or(sameAsBackground))
                         .forEach(tp -> marks.addRevealed(currentPageIndex, PageMarks.revealedGlyph(tp, getCurrentPage())));
             }
         }

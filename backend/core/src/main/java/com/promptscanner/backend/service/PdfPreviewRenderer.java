@@ -2,15 +2,9 @@ package com.promptscanner.backend.service;
 
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.cos.COSBase;
-import org.apache.pdfbox.pdmodel.font.PDFont;
-import org.apache.pdfbox.pdmodel.font.PDType1Font;
-import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
-import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
-import org.apache.pdfbox.pdmodel.graphics.blend.BlendMode;
-import org.apache.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.rendering.PageDrawer;
@@ -20,7 +14,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import javax.imageio.ImageIO;
-import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -124,7 +119,7 @@ public class PdfPreviewRenderer {
 
         List<String> images = new ArrayList<>();
         List<Integer> pageNumbers = new ArrayList<>();
-        PDFRenderer pdfRenderer = new BoundedRenderer(document, budget);
+        BoundedRenderer pdfRenderer = new BoundedRenderer(document, budget);
 
         for (int pageIndex : pagesToRender) {
             if (pageIndex < 0 || pageIndex >= document.getNumberOfPages()) {
@@ -135,9 +130,6 @@ public class PdfPreviewRenderer {
                 break;
             }
             PDPage page = document.getPage(pageIndex);
-            drawHighlights(document, page, highlightsPerPage.getOrDefault(pageIndex, List.of()));
-            revealGlyphs(document, page, revealedPerPage.getOrDefault(pageIndex, List.of()));
-
             float dpi = previewDpiFor(page.getMediaBox());
             if (dpi == DPI_UNRENDERABLE) {
                 log.warn("Page {} declares an unrenderable MediaBox ({}x{}pt); skipping its preview.",
@@ -157,6 +149,9 @@ public class PdfPreviewRenderer {
                 log.warn("Page {} exceeded the content stream budget; skipping its preview.", pageIndex + 1);
                 continue;
             }
+            new MarkPainter(bim, pdfRenderer.pageToImage).paint(
+                    highlightsPerPage.getOrDefault(pageIndex, List.of()),
+                    revealedPerPage.getOrDefault(pageIndex, List.of()));
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             ImageIO.write(bim, "png", baos);
             images.add("data:image/png;base64," + Base64.getEncoder().encodeToString(baos.toByteArray()));
@@ -237,6 +232,9 @@ public class PdfPreviewRenderer {
         private final OperatorBudget budget;
         private final GlyphSet leftOut;
 
+        /** From the coordinates of the page last drawn to pixels, its crop and rotation included. */
+        private AffineTransform pageToImage = new AffineTransform();
+
         BoundedRenderer(PDDocument document, OperatorBudget budget) {
             this(document, budget, new GlyphSet());
         }
@@ -250,6 +248,16 @@ public class PdfPreviewRenderer {
         @Override
         protected PageDrawer createPageDrawer(PageDrawerParameters parameters) throws IOException {
             return new PageDrawer(parameters) {
+                @Override
+                public void drawPage(Graphics2D g, PDRectangle pageSize) throws IOException {
+                    // As PageDrawer goes on to do itself
+                    pageToImage = g.getTransform();
+                    pageToImage.translate(0, pageSize.getHeight());
+                    pageToImage.scale(1, -1);
+                    pageToImage.translate(-pageSize.getLowerLeftX(), -pageSize.getLowerLeftY());
+                    super.drawPage(g, pageSize);
+                }
+
                 @Override
                 protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
                     budget.charge();
@@ -284,65 +292,6 @@ public class PdfPreviewRenderer {
                     super.drawImage(image);
                 }
             };
-        }
-    }
-
-    private void drawHighlights(PDDocument document, PDPage page,
-                                List<PageMarks.Highlight> highlights) throws IOException {
-        if (highlights.isEmpty()) {
-            return;
-        }
-        try (PDPageContentStream cs = new PDPageContentStream(
-                document, page, PDPageContentStream.AppendMode.APPEND, true, true)) {
-            PDExtendedGraphicsState graphicsState = new PDExtendedGraphicsState();
-            graphicsState.setNonStrokingAlphaConstant(0.4f);
-            graphicsState.setBlendMode(BlendMode.MULTIPLY);
-            cs.setGraphicsStateParameters(graphicsState);
-            cs.setNonStrokingColor(Color.YELLOW);
-
-            for (PageMarks.Highlight highlight : highlights) {
-                float[] at = highlight.corners();
-                cs.moveTo(at[0], at[1]);
-                cs.lineTo(at[2], at[3]);
-                cs.lineTo(at[4], at[5]);
-                cs.lineTo(at[6], at[7]);
-                cs.closePath();
-                cs.fill();
-            }
-        }
-    }
-
-    /** Draws unseen text again in black, on top of its highlight. */
-    private void revealGlyphs(PDDocument document, PDPage page,
-                              List<PageMarks.RevealedGlyph> glyphs) throws IOException {
-        if (glyphs.isEmpty()) {
-            return;
-        }
-        PDFont font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
-        try (PDPageContentStream cs = new PDPageContentStream(
-                document, page, PDPageContentStream.AppendMode.APPEND, true, true)) {
-            cs.setNonStrokingColor(Color.BLACK);
-            for (PageMarks.RevealedGlyph glyph : glyphs) {
-                if (glyph.text() == null || glyph.text().isBlank()) {
-                    continue;
-                }
-                float naturalWidth;
-                try {
-                    naturalWidth = font.getStringWidth(glyph.text()) / 1000 * glyph.size();
-                } catch (IllegalArgumentException e) {
-                    continue; // Helvetica has no glyph for it; the highlight still marks it.
-                }
-                cs.beginText();
-                cs.setFont(font, glyph.size());
-                // Fit the width the original occupied, so letters neither overlap nor gap.
-                cs.setHorizontalScaling(naturalWidth > 0 && glyph.width() > 0
-                        ? 100 * glyph.width() / naturalWidth : 100);
-                // Turned as the original is
-                cs.setTextMatrix(new org.apache.pdfbox.util.Matrix(glyph.along()[0], glyph.along()[1],
-                        glyph.up()[0], glyph.up()[1], glyph.x(), glyph.y()));
-                cs.showText(glyph.text());
-                cs.endText();
-            }
         }
     }
 }

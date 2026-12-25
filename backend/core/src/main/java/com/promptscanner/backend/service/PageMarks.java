@@ -26,8 +26,8 @@ final class PageMarks {
     static final int MAX_HIGHLIGHTS_PER_PAGE = 500;
 
     /**
-     * An unseen glyph (white, invisible or transparent) the preview redraws in
-     * black, so the reader can see what the highlight is covering. In the page's
+     * An unseen glyph the preview redraws in black or white, whichever shows, so
+     * the reader can see what the highlight is covering. In the page's
      * own coordinates, like {@link Highlight}.
      *
      * @param along the direction the text runs in
