@@ -59,6 +59,8 @@ export interface ScanResponse {
   /** 1-based source page numbers aligned with previewImagesBase64 by index.
    *  Only flagged pages are rendered, so these are not contiguous. */
   previewPageNumbers?: number[];
+  /** Pages with no preview because they take too long or too much memory to draw. */
+  previewsSkipped?: number[];
   /** Parts of the document that were not examined in full. Non-empty means the
    *  scan cannot vouch for the whole file. */
   limitations?: string[];

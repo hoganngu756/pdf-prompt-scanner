@@ -299,6 +299,7 @@ class ScanCommandTest {
 
         assertFalse(entry.has("previewImagesBase64"));
         assertFalse(entry.has("previewPageNumbers"));
+        assertFalse(entry.has("previewsSkipped"));
     }
 
     @Test

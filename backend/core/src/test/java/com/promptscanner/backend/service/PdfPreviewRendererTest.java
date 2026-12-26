@@ -98,6 +98,17 @@ class PdfPreviewRendererTest {
     }
 
     @Test
+    void namesThePagesThereWasNoTimeToDraw() throws IOException {
+        try (PDDocument doc = documentOf(3, PDRectangle.LETTER)) {
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, flagAll(3), Map.of(),
+                    new OperatorBudget(java.time.Duration.ZERO));
+
+            assertEquals(List.of(), previews.pageNumbers());
+            assertEquals(List.of(1, 2, 3), previews.skippedPages());
+        }
+    }
+
+    @Test
     void survivesAnEnormousPageInsteadOfExhaustingMemory() throws IOException {
         // A PDF may declare any MediaBox it likes. At a fixed DPI this one would
         // rasterise to billions of pixels, so the renderer has to scale down or

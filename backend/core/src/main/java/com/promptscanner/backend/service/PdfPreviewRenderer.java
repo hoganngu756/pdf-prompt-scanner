@@ -73,8 +73,11 @@ public class PdfPreviewRenderer {
     /** Time allowed for rendering all of one document's previews. */
     private static final Duration TIME_LIMIT = Duration.ofSeconds(10);
 
-    /** Rendered previews plus the 1-based source page numbers they correspond to. */
-    public record Previews(List<String> imagesBase64, List<Integer> pageNumbers) {}
+    /**
+     * Rendered previews plus the 1-based source page numbers they correspond to,
+     * and the numbers of pages that were to be shown but could not be drawn.
+     */
+    public record Previews(List<String> imagesBase64, List<Integer> pageNumbers, List<Integer> skippedPages) {}
 
     /**
      * Chooses the largest DPI up to {@link #PREVIEW_DPI} that stays within the pixel
@@ -136,6 +139,7 @@ public class PdfPreviewRenderer {
 
         List<String> images = new ArrayList<>();
         List<Integer> pageNumbers = new ArrayList<>();
+        List<Integer> skippedPages = new ArrayList<>();
         BoundedRenderer pdfRenderer = new BoundedRenderer(document, budget);
 
         for (int pageIndex : pagesToRender) {
@@ -143,14 +147,16 @@ public class PdfPreviewRenderer {
                 continue;
             }
             if (budget.isOutOfTime()) {
-                log.warn("Preview time limit reached; remaining pages are not rendered.");
-                break;
+                log.warn("Preview time limit reached; page {} is not rendered.", pageIndex + 1);
+                skippedPages.add(pageIndex + 1);
+                continue;
             }
             PDPage page = document.getPage(pageIndex);
             float dpi = previewDpiFor(page.getMediaBox());
             if (dpi == DPI_UNRENDERABLE) {
                 log.warn("Page {} declares an unrenderable MediaBox ({}x{}pt); skipping its preview.",
                         pageIndex + 1, page.getMediaBox().getWidth(), page.getMediaBox().getHeight());
+                skippedPages.add(pageIndex + 1);
                 continue;
             }
             if (dpi < PREVIEW_DPI) {
@@ -164,6 +170,7 @@ public class PdfPreviewRenderer {
                 bim = pdfRenderer.renderImageWithDPI(pageIndex, dpi);
             } catch (OperatorBudget.Exceeded e) {
                 log.warn("Page {} exceeded the content stream budget; skipping its preview.", pageIndex + 1);
+                skippedPages.add(pageIndex + 1);
                 continue;
             }
             new MarkPainter(bim, pdfRenderer.pageToImage).paint(
@@ -175,7 +182,7 @@ public class PdfPreviewRenderer {
             pageNumbers.add(pageIndex + 1);
         }
 
-        return new Previews(images, pageNumbers);
+        return new Previews(images, pageNumbers, skippedPages);
     }
 
     /** A page drawn to read its text back, and the resolution it was drawn at. */

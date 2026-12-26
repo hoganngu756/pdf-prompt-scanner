@@ -672,6 +672,11 @@ header h1.main-logo {
   color: var(--ink-muted);
 }
 
+.preview-skipped {
+  font-size: var(--t-small);
+  color: var(--ink-secondary);
+}
+
 /* No frame around the frame: the page image carries its own border. */
 .preview-frame {
   position: relative;

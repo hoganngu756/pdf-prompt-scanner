@@ -45,6 +45,7 @@ final class JsonReport implements Report {
         ObjectNode body = MAPPER.valueToTree(response);
         body.remove("previewImagesBase64");
         body.remove("previewPageNumbers");
+        body.remove("previewsSkipped");
         entry.setAll(body);
         results.add(entry);
     }

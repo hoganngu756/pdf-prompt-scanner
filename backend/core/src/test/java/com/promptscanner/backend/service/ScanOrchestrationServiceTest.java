@@ -53,7 +53,7 @@ class ScanOrchestrationServiceTest {
     private final byte[] file = {1};
 
     private void extracting(String text, List<String> limitations) {
-        extracted = new PdfScannerService.PdfData(text, List.of(), List.of(), List.of(), List.of(), limitations, List.of(), false);
+        extracted = new PdfScannerService.PdfData(text, List.of(), List.of(), List.of(), List.of(), List.of(), limitations, List.of(), false);
     }
 
     @Test

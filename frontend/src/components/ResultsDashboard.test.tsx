@@ -76,6 +76,35 @@ describe('ResultsDashboard', () => {
     expect(screen.getByAltText('Preview of page 4').getAttribute('src')).toBe('data:image/png;base64,page4');
   });
 
+  describe('pages that could not be drawn', () => {
+    it('says so where the preview would be', () => {
+      render(<ResultsDashboard results={{ ...withFindings(1), previewsSkipped: [3] }} loading={false} />);
+
+      expect(screen.getByText('Page preview')).toBeDefined();
+      expect(screen.getByText(/^Page 3 couldn't be drawn/)).toBeDefined();
+      expect(screen.queryByRole('img')).toBeNull();
+    });
+
+    it('names them beside the pages that were', () => {
+      const results = {
+        ...withFindings(1),
+        previewImagesBase64: ['data:image/png;base64,page2'],
+        previewPageNumbers: [2],
+        previewsSkipped: [4, 6, 9],
+      };
+      render(<ResultsDashboard results={results} loading={false} />);
+
+      expect(screen.getByAltText('Preview of page 2')).toBeDefined();
+      expect(screen.getByText(/^Pages 4, 6 and 9 couldn't be drawn/)).toBeDefined();
+    });
+
+    it('says nothing when every page was drawn', () => {
+      render(<ResultsDashboard results={{ ...withFindings(1), previewsSkipped: [] }} loading={false} />);
+
+      expect(screen.queryByText('Page preview')).toBeNull();
+    });
+  });
+
   describe('quoted evidence', () => {
     it('keeps recovered text in its own element, apart from our prose', () => {
       // Rule 3 of the design system, and the reason the Finding DTO is split:

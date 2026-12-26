@@ -76,6 +76,7 @@ public class ScanOrchestrationService {
                 : tags.hidden() + "\n" + tags.visible();
         response.setPreviewImagesBase64(pdfData.previewImagesBase64());
         response.setPreviewPageNumbers(pdfData.previewPageNumbers());
+        response.setPreviewsSkipped(pdfData.previewsSkipped());
         List<String> limitations = new ArrayList<>(pdfData.limitations());
         boolean limitsReached = pdfData.limitsReached();
 

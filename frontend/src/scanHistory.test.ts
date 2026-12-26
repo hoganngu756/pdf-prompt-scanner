@@ -70,13 +70,15 @@ describe('saved reports', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('keeps the full report, without the page previews', () => {
-    const [entry] = recordScan('doc.pdf', { ...flagged, previewImagesBase64: ['aGVsbG8='], previewPageNumbers: [1] });
+    const [entry] = recordScan('doc.pdf', { ...flagged, previewImagesBase64: ['aGVsbG8='], previewPageNumbers: [1],
+      previewsSkipped: [2] });
 
     const report = loadReport(entry.id)!;
     expect(report.visualObfuscationResult).toEqual(flagged.visualObfuscationResult);
     expect(report.verdict).toEqual(flagged.verdict);
     expect(report.previewImagesBase64).toBeUndefined();
     expect(report.previewPageNumbers).toBeUndefined();
+    expect(report.previewsSkipped).toBeUndefined();
   });
 
   it('keeps reports for the 10 newest scans only', () => {

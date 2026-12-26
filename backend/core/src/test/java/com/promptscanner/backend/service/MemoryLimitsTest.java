@@ -178,7 +178,10 @@ class MemoryLimitsTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("drawnTooLarge")
     void givesUpOnAPageThatHoldsTooMuchAtOnce(String what, byte[] pdf) throws IOException {
-        assertTrue(service.processPdf(pdf, List.of()).previewImagesBase64().isEmpty());
+        PdfScannerService.PdfData data = service.processPdf(pdf, List.of());
+
+        assertTrue(data.previewImagesBase64().isEmpty());
+        assertEquals(List.of(1), data.previewsSkipped());
     }
 
     @Test

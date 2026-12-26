@@ -72,6 +72,8 @@ public class PdfScannerService {
          *  pages are rendered, so these are not contiguous and must not be inferred
          *  from list position. */
         List<Integer> previewPageNumbers,
+        /** 1-based numbers of pages that were to be shown but could not be drawn. */
+        List<Integer> previewsSkipped,
         /** Content that was extracted but not analysed in full. Non-empty means the
          *  scan cannot vouch for the whole document. */
         List<String> limitations,
@@ -140,14 +142,14 @@ public class PdfScannerService {
             PdfPreviewRenderer.Previews previews = settings.scan().previews()
                     ? previewRenderer.render(document, hiddenText.getHighlightsPerPage(),
                             hiddenText.getRevealedPerPage(), time)
-                    : new PdfPreviewRenderer.Previews(List.of(), List.of());
+                    : new PdfPreviewRenderer.Previews(List.of(), List.of(), List.of());
 
             // Last, as things are unpacked all the way through
             if (emptied > 0 || UnpackLimit.wasReached()) {
                 gaps.add("Some of this file's content would take too much memory to read, so it was left out.");
             }
             return new PdfData(text.toString(), previews.imagesBase64(), hiddenText.getFindings(),
-                    structure.findings(), previews.pageNumbers(), gaps.limitations(), sections,
+                    structure.findings(), previews.pageNumbers(), previews.skippedPages(), gaps.limitations(), sections,
                     gaps.limitsReached() || ocr.limitsReached());
         }
     }

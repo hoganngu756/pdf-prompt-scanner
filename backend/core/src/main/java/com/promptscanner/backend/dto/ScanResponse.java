@@ -9,6 +9,7 @@ public class ScanResponse {
     private DocumentStructureResult documentStructureResult;
     private List<String> previewImagesBase64;
     private List<Integer> previewPageNumbers;
+    private List<Integer> previewsSkipped = List.of();
     private List<String> limitations = List.of();
     private Verdict verdict;
     private boolean limitsReached;
@@ -39,6 +40,13 @@ public class ScanResponse {
     /** 1-based source page numbers aligned with previewImagesBase64 by index. */
     public List<Integer> getPreviewPageNumbers() { return previewPageNumbers; }
     public void setPreviewPageNumbers(List<Integer> previewPageNumbers) { this.previewPageNumbers = previewPageNumbers; }
+
+    /**
+     * 1-based numbers of pages that have no preview because drawing them would take
+     * too long or too much memory. Not a limitation: no check depends on a preview.
+     */
+    public List<Integer> getPreviewsSkipped() { return previewsSkipped; }
+    public void setPreviewsSkipped(List<Integer> previewsSkipped) { this.previewsSkipped = previewsSkipped; }
 
     public HeuristicResult getHeuristicResult() { return heuristicResult; }
     public void setHeuristicResult(HeuristicResult heuristicResult) { this.heuristicResult = heuristicResult; }

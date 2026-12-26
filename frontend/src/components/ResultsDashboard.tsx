@@ -43,6 +43,18 @@ function CliSuggestion({ refused }: { refused: boolean }) {
   );
 }
 
+/** Says why a page has no picture, and that the result does not depend on it. */
+function SkippedPreviews({ pages }: { pages: number[] }) {
+  const which = pages.length > 1
+    ? `Pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]}`
+    : `Page ${pages[0]}`;
+  return (
+    <p className="preview-skipped">
+      {which} couldn&apos;t be drawn in the time and memory available. This doesn&apos;t change the result above.
+    </p>
+  );
+}
+
 // Past this the scan is almost certainly waiting on a cold backend rather than a
 // large document, and saying so is more use than repeating the phase list.
 const SLOW_SCAN_SECONDS = 20;
@@ -160,6 +172,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
   const verdict = verdictOf(results);
   const previews = results.previewImagesBase64 ?? [];
   const pageNumbers = results.previewPageNumbers;
+  const skippedPages = results.previewsSkipped ?? [];
   const sourcePage = pageNumbers?.[currentIndex];
 
   return (
@@ -235,37 +248,41 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
         </div>
       </section>
 
-      {previews.length > 0 && (
+      {(previews.length > 0 || skippedPages.length > 0) && (
         <section className="preview">
           <div className="preview-header">
             <h3 className="eyebrow">Page preview</h3>
-            <span className="preview-count tabular">
-              {sourcePage
-                ? `page ${sourcePage}${previews.length > 1 ? ` — ${currentIndex + 1}/${previews.length}` : ''}`
-                : `${currentIndex + 1}/${previews.length}`}
-            </span>
-          </div>
-          <div className="preview-frame">
-            {previews.length > 1 && (
-              <button
-                className="carousel-nav-btn prev"
-                aria-label="Previous page"
-                onClick={() => setCurrentIndex((p) => (p - 1 + previews.length) % previews.length)}
-              >
-                <ChevronLeft size={16} />
-              </button>
-            )}
-            <img src={previews[currentIndex]} alt={`Preview of page ${sourcePage ?? currentIndex + 1}`} />
-            {previews.length > 1 && (
-              <button
-                className="carousel-nav-btn next"
-                aria-label="Next page"
-                onClick={() => setCurrentIndex((p) => (p + 1) % previews.length)}
-              >
-                <ChevronRight size={16} />
-              </button>
+            {previews.length > 0 && (
+              <span className="preview-count tabular">
+                {sourcePage
+                  ? `page ${sourcePage}${previews.length > 1 ? ` — ${currentIndex + 1}/${previews.length}` : ''}`
+                  : `${currentIndex + 1}/${previews.length}`}
+              </span>
             )}
           </div>
+          {previews.length > 0 && (
+            <div className="preview-frame">
+              {previews.length > 1 && (
+                <button
+                  className="carousel-nav-btn prev"
+                  aria-label="Previous page"
+                  onClick={() => setCurrentIndex((p) => (p - 1 + previews.length) % previews.length)}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+              )}
+              <img src={previews[currentIndex]} alt={`Preview of page ${sourcePage ?? currentIndex + 1}`} />
+              {previews.length > 1 && (
+                <button
+                  className="carousel-nav-btn next"
+                  aria-label="Next page"
+                  onClick={() => setCurrentIndex((p) => (p + 1) % previews.length)}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              )}
+            </div>
+          )}
           {previews.length > 1 && (
             <div className="carousel-indicators">
               {previews.map((_, idx) => (
@@ -278,6 +295,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
               ))}
             </div>
           )}
+          {skippedPages.length > 0 && <SkippedPreviews pages={skippedPages} />}
         </section>
       )}
     </>
