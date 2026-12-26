@@ -9,19 +9,20 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 /**
- * Scans a small PDF as the server starts, before it takes requests.
+ * Scans a small PDF as the server starts, before it takes requests. Off unless
+ * app.scan.practice is true.
  *
  * The first scan loads the PDF library's classes, the fonts and the OCR model,
- * which costs several times what the scan itself does. On a fraction of a CPU
- * that used up the time limits of the checks, so an ordinary first file came back
- * Inconclusive. Here it counts against no one's limit. A visitor who woke the
- * server waits about as long either way, as the work has to be done once.
+ * which costs several times what the scan itself does, and counts against the time
+ * limits of its checks. This does it beforehand, for a server that stays up. It is
+ * no use on one that sleeps when idle, where a visitor waits for the start: on
+ * Render's free plan it added about 30 seconds to that and took 5 off the scan.
  *
  * The PDF has one of everything that is slow to start: text that is drawn, not
  * drawn, covered, and in the colour of the page, pictures of words, and a note.
  */
 @Component
-@ConditionalOnProperty(name = "app.scan.practice", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.scan.practice")
 class PracticeScan implements SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(PracticeScan.class);

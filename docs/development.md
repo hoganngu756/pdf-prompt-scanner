@@ -52,7 +52,7 @@ On every pull request and push to `main`, CI runs both test suites, a lint and t
 | `AI_MAX_CONCURRENT` | `4` | AI analyses running at once; a scan past that goes without one |
 | `APP_SCAN_MAXCONCURRENT` | `2` | Scans processed at once |
 | `APP_SCAN_MAXWAIT` | `30s` | How long a queued scan waits before a "busy" reply |
-| `APP_SCAN_PRACTICE` | `true` | Scan a small built-in PDF at startup, so the first real scan isn't slow |
+| `APP_SCAN_PRACTICE` | `false` | Scan a small built-in PDF at startup, so the first real scan isn't slow. Startup takes longer, so leave it off if the server sleeps when idle |
 | `TRUSTED_PROXY_COUNT` | `1` | Proxies in front of the server; `0` locally |
 | `ALLOWED_ORIGINS` | localhost and the Vercel URL | Sites allowed to call the API |
 | `VITE_API_BASE_URL` | `http://localhost:8080/api` | Frontend's pointer to the backend. On Vercel, also put its address in `connect-src` in `frontend/vercel.json`, or browsers will block it |

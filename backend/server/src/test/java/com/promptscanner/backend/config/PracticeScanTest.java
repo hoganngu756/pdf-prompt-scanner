@@ -5,6 +5,7 @@ import com.promptscanner.backend.service.ScanOrchestrationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -31,13 +32,26 @@ class PracticeScanTest {
 
     @Test
     void theServerStartsEvenIfItFails() {
-        ScanOrchestrationService broken = new ScanOrchestrationService(null, null, null, null) {
+        assertDoesNotThrow(() -> new PracticeScan(broken()).afterSingletonsInstantiated());
+    }
+
+    @Test
+    void runsOnlyWhenAskedFor() {
+        ApplicationContextRunner server = new ApplicationContextRunner()
+                .withBean(ScanOrchestrationService.class, PracticeScanTest::broken)
+                .withUserConfiguration(PracticeScan.class);
+
+        server.run(context -> assertEquals(0, context.getBeansOfType(PracticeScan.class).size()));
+        server.withPropertyValues("app.scan.practice=true")
+                .run(context -> assertEquals(1, context.getBeansOfType(PracticeScan.class).size()));
+    }
+
+    private static ScanOrchestrationService broken() {
+        return new ScanOrchestrationService(null, null, null, null) {
             @Override
             public ScanResponse orchestrateScan(byte[] pdf, boolean useLLM, boolean useHeuristics) {
                 throw new IllegalStateException("test");
             }
         };
-
-        assertDoesNotThrow(() -> new PracticeScan(broken).afterSingletonsInstantiated());
     }
 }
