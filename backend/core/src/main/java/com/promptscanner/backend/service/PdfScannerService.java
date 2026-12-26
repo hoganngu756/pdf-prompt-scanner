@@ -96,11 +96,19 @@ public class PdfScannerService {
             log.warn("Ran out of memory on a {} byte file, at {}", pdf.length,
                     e.getStackTrace().length == 0 ? "an unknown place" : e.getStackTrace()[0]);
             throw new ScanLimitException("This PDF needs more memory to scan than is available here.");
+        } catch (StackOverflowError e) {
+            log.warn("Ran out of stack on a {} byte file, at {}", pdf.length,
+                    e.getStackTrace().length == 0 ? "an unknown place" : e.getStackTrace()[0]);
+            throw new UnscannableFileException(
+                    "This PDF could not be read: its contents are nested too deep. It may be damaged.");
         }
     }
 
     private PdfData readDocument(byte[] pdf, List<Pattern> highlightPatterns) throws IOException {
         try (PDDocument document = load(pdf)) {
+            if (PageList.rebuild(document) == 0) {
+                throw new UnscannableFileException("This PDF has no pages to scan. It may be damaged.");
+            }
             refuseIfTooLong(document);
             ScanTime time = ScanTime.start(settings.scan());
             ScanGaps gaps = new ScanGaps();
