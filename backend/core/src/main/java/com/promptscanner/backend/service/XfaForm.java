@@ -13,7 +13,9 @@ import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -21,7 +23,7 @@ import java.util.regex.Pattern;
 
 /**
  * The second copy of a form that Adobe LiveCycle puts in its PDFs: an XML
- * description (XFA) with its own text, values and scripts, which Acrobat shows in
+ * description (XFA) with its own text, values, pictures and scripts, which Acrobat shows in
  * place of the pages. Most IRS and USCIS forms have one.
  */
 final class XfaForm {
@@ -50,12 +52,14 @@ final class XfaForm {
     private static final int MIN_ATTRIBUTE_WORDS = 3;
 
     private final Set<String> texts = new LinkedHashSet<>();
+    private final Set<ByteBuffer> pictures = new LinkedHashSet<>();
     private final List<FormScript> scripts = new ArrayList<>();
     private final Set<String> scriptObjects = new LinkedHashSet<>();
     private final Set<String> objectFunctions = new LinkedHashSet<>();
     private int textChars;
     private int scriptChars;
     private boolean connects;
+    private boolean picturesElsewhere;
     private boolean partlyRead;
 
     private XfaForm() {}
@@ -75,6 +79,16 @@ final class XfaForm {
     /** Text of the form's labels, help and values, each once. */
     Set<String> texts() {
         return texts;
+    }
+
+    /** Files of the form's pictures, each once. One that could not be made out is there too, as it was found. */
+    List<byte[]> pictures() {
+        return pictures.stream().map(ByteBuffer::array).toList();
+    }
+
+    /** Whether it shows pictures that it names but does not hold. */
+    boolean hasPicturesElsewhere() {
+        return picturesElsewhere;
     }
 
     List<FormScript> scripts() {
@@ -140,6 +154,8 @@ final class XfaForm {
             StringBuilder script = null;
             boolean javaScript = false;
             String object = null;
+            // Gathered whole, as a comment or an element inside would split it
+            StringBuilder picture = null;
             while (reader.hasNext()) {
                 switch (reader.next()) {
                     case XMLStreamConstants.START_ELEMENT -> {
@@ -155,6 +171,11 @@ final class XfaForm {
                             javaScript = type != null && type.toLowerCase(java.util.Locale.ROOT).endsWith("javascript");
                             object = reader.getAttributeValue(null, "name");
                         }
+                        if (element.equals("image") && picture == null) {
+                            picture = new StringBuilder();
+                            String elsewhere = reader.getAttributeValue(null, "href");
+                            picturesElsewhere |= elsewhere != null && !elsewhere.isBlank();
+                        }
                         for (int i = 0; i < reader.getAttributeCount(); i++) {
                             String value = reader.getAttributeValue(i);
                             if (value.strip().split("\\s+").length >= MIN_ATTRIBUTE_WORDS) {
@@ -165,6 +186,8 @@ final class XfaForm {
                     case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> {
                         if (script != null) {
                             script.append(reader.getText());
+                        } else if (picture != null) {
+                            picture.append(reader.getText());
                         } else {
                             add(reader.getText());
                         }
@@ -175,6 +198,9 @@ final class XfaForm {
                         if (script != null && reader.getLocalName().equals("script")) {
                             addScript(script.toString(), javaScript, object);
                             script = null;
+                        } else if (picture != null && reader.getLocalName().equals("image")) {
+                            addPicture(picture.toString());
+                            picture = null;
                         }
                     }
                     default -> { }
@@ -187,14 +213,36 @@ final class XfaForm {
 
     private void add(String text) {
         String trimmed = text.strip();
-        boolean image = trimmed.length() >= MIN_IMAGE_CHARS && isImageData(trimmed);
-        if (image || trimmed.chars().noneMatch(Character::isLetter)) {
+        if (trimmed.length() >= MIN_IMAGE_CHARS && isImageData(trimmed)) {
+            pictures.add(ByteBuffer.wrap(decoded(trimmed)));
+            return;
+        }
+        if (trimmed.chars().noneMatch(Character::isLetter)) {
             return;
         }
         if (textChars + trimmed.length() > MAX_TEXT_CHARS) {
             partlyRead = true;
         } else if (texts.add(trimmed)) {
             textChars += trimmed.length();
+        }
+    }
+
+    /** What an image element holds, which is kept as text if it is no picture. */
+    private void addPicture(String text) {
+        byte[] file = decoded(text);
+        if (FormPicture.formatOf(file) != null) {
+            pictures.add(ByteBuffer.wrap(file));
+        } else {
+            add(text);
+        }
+    }
+
+    /** Empty if it is not base64. */
+    private static byte[] decoded(String base64) {
+        try {
+            return Base64.getMimeDecoder().decode(base64);
+        } catch (IllegalArgumentException e) {
+            return new byte[0];
         }
     }
 

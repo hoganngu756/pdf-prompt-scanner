@@ -7,6 +7,8 @@ import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -52,7 +54,8 @@ final class ImageOcr {
      */
     record Result(String text, List<String> limitations, List<TextSection> sections, boolean limitsReached) {}
 
-    Result read(PDDocument document, ScanTime time) {
+    /** @param formPictures files of the pictures in the document's XFA form, read after those on its pages */
+    Result read(PDDocument document, List<byte[]> formPictures, ScanTime time) {
         OcrPass pass = new OcrPass(Instant.now().plus(time.forCheck(settings.ocr().timeLimit())));
         // Shared across pages, so an image repeated on every page is read once
         Set<COSBase> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -78,8 +81,14 @@ final class ImageOcr {
             }
         }
 
+        formPictures.forEach(pass::offer);
+
         return new Result(pass.text.toString(), pass.limitations(incompletePages), pass.sections,
                 pass.skipped() > 0 || (incompletePages > 0 && budget.isOutOfTime()));
+    }
+
+    private interface Decoder {
+        BufferedImage decode() throws Exception;
     }
 
     /** Running totals for one document's OCR, fed one image at a time. */
@@ -100,14 +109,33 @@ final class ImageOcr {
         }
 
         void offer(PDImage image, int pageNumber) {
+            offer(ImageBudget.exceeds(image), image.getWidth(), image.getHeight(), image::getImage,
+                    "Image on page " + pageNumber);
+        }
+
+        void offer(byte[] formPicture) {
+            FormPicture picture;
+            try {
+                picture = FormPicture.open(formPicture);
+            } catch (IOException e) {
+                log.warn("Could not open an image in the XFA form: {}", e.getMessage());
+                total++;
+                attempted++;
+                failed++;
+                return;
+            }
+            offer(picture.isTooLarge(), picture.width(), picture.height(), picture::decode, "Image in the XFA form");
+        }
+
+        private void offer(boolean tooLarge, int width, int height, Decoder decoder, String location) {
             total++;
             // Checked before decoding, and before the caps: an image this size is
             // never read, wherever it sits, and the report should say why.
-            if (ImageBudget.exceeds(image)) {
+            if (tooLarge) {
                 oversized++;
                 return;
             }
-            if (image.getWidth() < MIN_TEXT_IMAGE_SIDE || image.getHeight() < MIN_TEXT_IMAGE_SIDE) {
+            if (width < MIN_TEXT_IMAGE_SIDE || height < MIN_TEXT_IMAGE_SIDE) {
                 tooSmall++;
                 return;
             }
@@ -118,9 +146,9 @@ final class ImageOcr {
             }
             attempted++;
             try {
-                String read = reader.readImage(image.getImage(), timeLeft);
+                String read = reader.readImage(decoder.decode(), timeLeft);
                 text.append(read).append("\n");
-                sections.add(new TextSection("Image on page " + pageNumber, read));
+                sections.add(new TextSection(location, read));
             } catch (LinkageError e) {
                 TesseractPool.reportUnavailable(log, e);
                 unavailable = true;

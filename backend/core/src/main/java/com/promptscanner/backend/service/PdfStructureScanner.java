@@ -122,9 +122,10 @@ public class PdfStructureScanner {
      * @param findings    active-content and hidden-surface findings to show the user
      * @param limitations surfaces that were only partly read. Non-empty means the
      *                    scan cannot vouch for the whole document.
+     * @param formPictures files of the pictures in an XFA form, for OCR to read
      */
     public record StructureData(String hiddenText, List<Finding> findings, List<String> limitations,
-                                List<TextSection> sections) {}
+                                List<TextSection> sections, List<byte[]> formPictures) {}
 
     /** @param appearanceTimeLimit time for reading the text annotations draw */
     public StructureData scan(PDDocument document, java.time.Duration appearanceTimeLimit) {
@@ -146,7 +147,7 @@ public class PdfStructureScanner {
         collectFormFieldValues(document, recovered, findings, limitations, scripts, budget);
         collectAttachments(document, recovered, findings, annotationAttachments, limitations);
         // Last, as a long form's second copy of its text is the first that can be spared
-        collectXfaForm(document, recovered, limitations, scripts, budget);
+        List<byte[]> formPictures = collectXfaForm(document, recovered, limitations, scripts, budget);
         scripts.report(findings, limitations);
         for (String text : scripts.texts()) {
             recovered.add("Script", budget.take("scripts", text) + "\n");
@@ -156,7 +157,7 @@ public class PdfStructureScanner {
                     + String.join(", ", budget.cut) + ".");
         }
 
-        return new StructureData(recovered.toString(), findings, limitations, recovered.sections());
+        return new StructureData(recovered.toString(), findings, limitations, recovered.sections(), formPictures);
     }
 
     /**
@@ -1007,13 +1008,15 @@ public class PdfStructureScanner {
      * {@link XfaForm}). Its text is left to the checks that read the page text: a
      * form's own directions ("If you are...", "Do not include...") are the kind of
      * wording that is only suspicious in metadata.
+     *
+     * @return the files of its pictures
      */
-    private void collectXfaForm(PDDocument document, RecoveredText recovered, List<String> limitations,
-                                DocumentScripts scripts, TextBudget budget) {
+    private List<byte[]> collectXfaForm(PDDocument document, RecoveredText recovered, List<String> limitations,
+                                        DocumentScripts scripts, TextBudget budget) {
         try {
             XfaForm form = XfaForm.in(document);
             if (form == null) {
-                return;
+                return List.of();
             }
             if (!form.texts().isEmpty()) {
                 recovered.add("XFA form", budget.take("XFA form", String.join("\n", form.texts())) + "\n");
@@ -1026,9 +1029,15 @@ public class PdfStructureScanner {
                 limitations.add("The document's XFA form (a second copy of the form, shown by Acrobat) could not be "
                         + "read in full.");
             }
+            if (form.hasPicturesElsewhere()) {
+                limitations.add("The document's XFA form shows images stored outside the form, so any text inside them "
+                        + "was not examined.");
+            }
+            return form.pictures();
         } catch (Exception e) {
             log.warn("Could not read the XFA form: {}", e.getMessage());
             limitations.add("The document's XFA form (a second copy of the form, shown by Acrobat) could not be read.");
+            return List.of();
         }
     }
 

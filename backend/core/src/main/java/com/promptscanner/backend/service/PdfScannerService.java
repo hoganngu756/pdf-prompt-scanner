@@ -142,7 +142,7 @@ public class PdfScannerService {
             gaps.addAll(structure.limitations());
             sections.addAll(structure.sections());
 
-            ImageOcr.Result ocr = imageOcr.read(document, time);
+            ImageOcr.Result ocr = imageOcr.read(document, structure.formPictures(), time);
             gaps.addAll(ocr.limitations());
             sections.addAll(ocr.sections());
             if (!ocr.text().isEmpty()) {
