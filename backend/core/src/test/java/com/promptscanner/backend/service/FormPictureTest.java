@@ -37,17 +37,6 @@ class FormPictureTest {
         assertEquals(40, picture.decode().getWidth());
     }
 
-    @Test
-    void seeThroughPartsBecomeWhite() throws IOException {
-        BufferedImage letters = new BufferedImage(20, 20, BufferedImage.TYPE_INT_ARGB);
-        letters.setRGB(5, 5, 0xFF000000);
-
-        BufferedImage read = FormPicture.open(file(letters, "png")).decode();
-
-        assertEquals(0xFFFFFFFF, read.getRGB(0, 0));
-        assertEquals(0xFF000000, read.getRGB(5, 5));
-    }
-
     /** The size a file gives is all it takes to ask for the memory, so it is checked before decoding. */
     @Test
     void aPictureThatWouldTakeTooMuchMemoryIsTooLarge() throws IOException {

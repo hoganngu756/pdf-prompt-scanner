@@ -4,9 +4,11 @@ import com.promptscanner.backend.config.ScannerSettings;
 import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImage;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.time.Duration;
@@ -14,6 +16,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -87,6 +90,27 @@ final class ImageOcr {
                 pass.skipped() > 0 || (incompletePages > 0 && budget.isOutOfTime()));
     }
 
+    /**
+     * The size an image comes out at, which is its mask's if that is larger: one
+     * black pixel behind a mask in the shape of letters is a picture of words.
+     */
+    private static Dimension drawnSize(PDImage image) {
+        Dimension size = new Dimension(image.getWidth(), image.getHeight());
+        if (image instanceof PDImageXObject withMask) {
+            try {
+                for (PDImageXObject mask : new PDImageXObject[] {withMask.getSoftMask(), withMask.getMask()}) {
+                    if (mask != null) {
+                        size.setSize(Math.max(size.width, mask.getWidth()), Math.max(size.height, mask.getHeight()));
+                    }
+                }
+            } catch (IOException e) {
+                // Damaged: decoding it finds that out, and reports it
+                log.debug("Could not look up an image's mask: {}", e.getMessage());
+            }
+        }
+        return size;
+    }
+
     private interface Decoder {
         BufferedImage decode() throws Exception;
     }
@@ -109,8 +133,9 @@ final class ImageOcr {
         }
 
         void offer(PDImage image, int pageNumber) {
-            offer(ImageBudget.exceeds(image), image.getWidth(), image.getHeight(), image::getImage,
-                    "Image on page " + pageNumber);
+            boolean tooLarge = ImageBudget.exceeds(image);
+            Dimension size = tooLarge ? new Dimension() : drawnSize(image);
+            offer(tooLarge, size.width, size.height, image::getImage, "Image on page " + pageNumber);
         }
 
         void offer(byte[] formPicture) {
@@ -145,10 +170,12 @@ final class ImageOcr {
                 return;
             }
             attempted++;
+            // Views of one image mostly read the same, and each line is wanted once
+            Set<String> lines = new LinkedHashSet<>();
             try {
-                String read = reader.readImage(decoder.decode(), timeLeft);
-                text.append(read).append("\n");
-                sections.add(new TextSection(location, read));
+                for (BufferedImage view : SeeThroughImage.views(decoder.decode())) {
+                    lines.addAll(reader.readImage(view, Duration.between(Instant.now(), deadline)).lines().toList());
+                }
             } catch (LinkageError e) {
                 TesseractPool.reportUnavailable(log, e);
                 unavailable = true;
@@ -160,6 +187,12 @@ final class ImageOcr {
                 // One unreadable image should not abandon the remaining ones
                 log.warn("OCR error on an image: {}", e.getMessage());
                 failed++;
+            }
+            // Even if a later view of the image could not be read
+            if (!lines.isEmpty()) {
+                String read = String.join("\n", lines);
+                text.append(read).append("\n");
+                sections.add(new TextSection(location, read));
             }
         }
 

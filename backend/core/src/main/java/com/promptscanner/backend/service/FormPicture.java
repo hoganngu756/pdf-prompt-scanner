@@ -7,8 +7,6 @@ import javax.imageio.ImageReader;
 import javax.imageio.ImageTypeSpecifier;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.MemoryCacheImageInputStream;
-import java.awt.Color;
-import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -75,17 +73,8 @@ final class FormPicture {
         return tooLarge;
     }
 
-    /** The picture, on white where it is see-through, as black letters on nothing would come out black on black. */
     BufferedImage decode() throws IOException {
-        BufferedImage picture = reading(file, format, reader -> reader.read(0));
-        if (!picture.getColorModel().hasAlpha()) {
-            return picture;
-        }
-        BufferedImage onWhite = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_GRAY);
-        Graphics2D canvas = onWhite.createGraphics();
-        canvas.drawImage(picture, 0, 0, Color.WHITE, null);
-        canvas.dispose();
-        return onWhite;
+        return reading(file, format, reader -> reader.read(0));
     }
 
     private interface Reading<T> {

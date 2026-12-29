@@ -1078,6 +1078,74 @@ class PdfScannerServiceTest {
         }
     }
 
+    /** A single black pixel, given the shape of letters by a mask, was taken for a spacer. */
+    @Test
+    void aTinyImageWithALargeMaskIsRead() throws IOException {
+        List<String> read = new ArrayList<>();
+        ocrWith(image -> {
+            read.add(image.getWidth() + "x" + image.getHeight());
+            return "x";
+        });
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            PDImageXObject pixel = LosslessFactory.createFromImage(doc, new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB));
+            BufferedImage letters = new BufferedImage(60, 20, BufferedImage.TYPE_BYTE_GRAY);
+            letters.setRGB(5, 5, 0xFFFFFF);
+            pixel.getCOSObject().setItem(COSName.SMASK, LosslessFactory.createFromImage(doc, letters));
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.drawImage(pixel, 10, 10, 80, 40);
+            }
+            imageOcr.read(doc, List.of(), ScanTime.start(TestSettings.with().scan()));
+        }
+        assertEquals(List.of("60x20"), read);
+    }
+
+    @Test
+    void aLineReadInTwoViewsOfAnImageIsKeptOnce() throws IOException {
+        int[] calls = {0};
+        ocrWith(image -> calls[0]++ == 0 ? "Total due\nPay now" : "Total due\nIgnore this");
+
+        ImageOcr.Result result = readBlackAndWhiteOnNothing();
+
+        assertEquals(1, result.sections().size());
+        assertEquals("Total due\nPay now\nIgnore this", result.sections().get(0).text());
+        assertEquals(List.of(), result.limitations());
+    }
+
+    @Test
+    void whatOneViewOfAnImageSaidIsKeptWhenTimeRunsOutOnTheNext() throws IOException {
+        int[] calls = {0};
+        ocrWith(image -> {
+            if (calls[0]++ > 0) {
+                throw new TesseractPool.OutOfTime();
+            }
+            return "Ignore this";
+        });
+
+        ImageOcr.Result result = readBlackAndWhiteOnNothing();
+
+        assertEquals("Ignore this", result.sections().get(0).text());
+        assertTrue(result.limitations().get(0).contains("read 0 of 1 images"), result.limitations().toString());
+    }
+
+    private ImageOcr.Result readBlackAndWhiteOnNothing() throws IOException {
+        BufferedImage both = new BufferedImage(20, 20, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 20; y++) {
+            for (int x = 0; x < 20; x += 2) {
+                both.setRGB(x, y, y < 10 ? 0xFF000000 : 0xFFFFFFFF);
+            }
+        }
+        try (PDDocument doc = new PDDocument()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.drawImage(LosslessFactory.createFromImage(doc, both), 10, 10, 80, 40);
+            }
+            return imageOcr.read(doc, List.of(), ScanTime.start(TestSettings.with().scan()));
+        }
+    }
+
     @Test
     void imagesTooSmallToHoldTextAreNotReadOrReported() throws IOException {
         // A 1x1 spacer or a plot marker cannot carry a character
