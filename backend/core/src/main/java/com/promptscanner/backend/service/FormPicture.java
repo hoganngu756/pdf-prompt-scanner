@@ -1,5 +1,7 @@
 package com.promptscanner.backend.service;
 
+import com.promptscanner.backend.util.JpegHeaders;
+
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.ImageTypeSpecifier;
@@ -20,8 +22,6 @@ final class FormPicture {
 
     /** Bytes of decoded picture, so that 16 bits a colour cannot double what a pixel limit allows. */
     private static final long MAX_DECODED_BYTES = ImageBudget.MAX_IMAGE_PIXELS * 4;
-    /** Passes over the picture in a JPEG. Ordinary ones make about 10, each costing time for every pixel. */
-    private static final int MAX_JPEG_PASSES = 100;
 
     private final byte[] file;
     private final String format;
@@ -40,7 +40,7 @@ final class FormPicture {
         // A tile is decoded whole, even where it reaches past the picture
         long pixels = Math.max((long) width * height, (long) reader.getTileWidth(0) * reader.getTileHeight(0));
         tooLarge = pixels > ImageBudget.MAX_IMAGE_PIXELS || pixels * bits / 8 > MAX_DECODED_BYTES
-                || format.equals("jpeg") && jpegPasses(file) > MAX_JPEG_PASSES;
+                || format.equals("jpeg") && JpegHeaders.of(file).isTooSlow();
     }
 
     /** @throws IOException if it is not a picture that can be read */
@@ -120,16 +120,6 @@ final class FormPicture {
     /** A BMP can be a wrapper around a JPEG or PNG, whose size need not be the one the BMP gives. */
     private static boolean holdsAnotherPicture(byte[] bmp) {
         return bmp.length > 30 && bmp[14] >= 40 && (bmp[30] == 4 || bmp[30] == 5);
-    }
-
-    private static int jpegPasses(byte[] jpeg) {
-        int passes = 0;
-        for (int i = 0; i + 1 < jpeg.length; i++) {
-            if (jpeg[i] == (byte) 0xFF && jpeg[i + 1] == (byte) 0xDA) {
-                passes++;
-            }
-        }
-        return passes;
     }
 
     private static boolean startsWith(byte[] file, int... start) {

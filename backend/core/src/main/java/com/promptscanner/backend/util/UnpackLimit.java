@@ -30,7 +30,8 @@ import java.util.Set;
  * for a gigabyte. It does so for fonts, forms and images, and even to find its
  * way around a file while opening it, before there is anything to check first.
  * The one thing they all go through is the filter that unpacks them, so each of
- * PDFBox's filters is wrapped in one that counts.
+ * PDFBox's filters is wrapped in one that counts. A JPEG that would take too long
+ * to draw is refused there too (see {@link JpegHeaders}).
  *
  * PDFBox has no setting for this, and its table of filters is private, hence the
  * reflection. If a new version moves the table, the server does not start, and
@@ -50,7 +51,7 @@ public final class UnpackLimit {
      */
     private static final int MAX_OBJECT_BYTES = 4 << 20;
 
-    /** Whether a stream was cut since the scan on this thread began. */
+    /** Whether a stream was cut or refused since the scan on this thread began. */
     private static final ThreadLocal<Boolean> REACHED = ThreadLocal.withInitial(() -> false);
 
     private UnpackLimit() {}
@@ -77,7 +78,7 @@ public final class UnpackLimit {
         REACHED.set(false);
     }
 
-    /** Whether anything in the file being scanned on this thread was too big to unpack. */
+    /** Whether anything in the file being scanned on this thread was too big or too slow to unpack. */
     public static boolean wasReached() {
         return REACHED.get();
     }
@@ -123,6 +124,12 @@ public final class UnpackLimit {
             } else if (PICTURE.contains(name)) {
                 byte[] picture = encoded.readAllBytes();
                 check(4 * pixels(picture));
+                JpegHeaders jpeg = JpegHeaders.of(name.startsWith("DCT") ? picture : new byte[0]);
+                check(4 * jpeg.pixels());
+                if (jpeg.isTooSlow()) {
+                    REACHED.set(true);
+                    throw new IOException("a JPEG draws itself too many times");
+                }
                 return new ByteArrayInputStream(picture);
             }
             return encoded;

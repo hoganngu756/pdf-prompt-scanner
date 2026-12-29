@@ -1,20 +1,16 @@
 package com.promptscanner.backend.service;
 
+import com.promptscanner.backend.util.JpegHeadersTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
-import javax.imageio.ImageWriteParam;
-import javax.imageio.ImageWriter;
-import javax.imageio.stream.ImageOutputStream;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -70,39 +66,10 @@ class FormPictureTest {
         assertTrue(FormPicture.open(deep).isTooLarge());
     }
 
-    /** Each pass costs time for every pixel, and one that changes nothing takes a few bytes. */
     @Test
     void aJpegWithEndlessPassesIsTooLarge() throws IOException {
-        byte[] jpeg = progressive(picture(64, 64));
-        assertFalse(FormPicture.open(jpeg).isTooLarge());
-
-        int last = jpeg.length - 2;
-        while (jpeg[last] != (byte) 0xFF || jpeg[last + 1] != (byte) 0xDA) {
-            last--;
-        }
-        byte[] pass = Arrays.copyOfRange(jpeg, last, jpeg.length - 2);
-        ByteArrayOutputStream many = new ByteArrayOutputStream();
-        many.write(jpeg, 0, jpeg.length - 2);
-        for (int i = 0; i < 200; i++) {
-            many.write(pass);
-        }
-        many.write(jpeg, jpeg.length - 2, 2);
-
-        assertTrue(FormPicture.open(many.toByteArray()).isTooLarge());
-    }
-
-    private static byte[] progressive(BufferedImage image) throws IOException {
-        ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
-        ImageWriteParam settings = writer.getDefaultWriteParam();
-        settings.setProgressiveMode(ImageWriteParam.MODE_DEFAULT);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (ImageOutputStream stream = ImageIO.createImageOutputStream(out)) {
-            writer.setOutput(stream);
-            writer.write(null, new IIOImage(image, null, null), settings);
-        } finally {
-            writer.dispose();
-        }
-        return out.toByteArray();
+        assertFalse(FormPicture.open(JpegHeadersTest.jpeg(3000, 3000, 0)).isTooLarge());
+        assertTrue(FormPicture.open(JpegHeadersTest.jpeg(3000, 3000, 50)).isTooLarge());
     }
 
     @Test

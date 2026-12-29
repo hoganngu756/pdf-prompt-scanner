@@ -156,7 +156,7 @@ public class PdfScannerService {
 
             // Last, as things are unpacked all the way through
             if (emptied > 0 || UnpackLimit.wasReached()) {
-                gaps.add("Some of this file's content would take too much memory to read, so it was left out.");
+                gaps.add("Some of this file's content would take too much memory or time to read, so it was left out.");
             }
             return new PdfData(text.toString(), previews.imagesBase64(), hiddenText.getFindings(),
                     structure.findings(), previews.pageNumbers(), previews.skippedPages(),

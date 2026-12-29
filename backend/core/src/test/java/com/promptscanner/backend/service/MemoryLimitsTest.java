@@ -20,7 +20,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 @Timeout(30)
 class MemoryLimitsTest {
 
-    private static final String LIMITATION = "Some of this file's content would take too much memory to read";
+    private static final String LIMITATION = "Some of this file's content would take too much memory or time to read";
     private static final String WORDS = "BT /H 14 Tf 60 700 Td (Ordinary words) Tj ET ";
     private static final int MB = 1 << 20;
 
