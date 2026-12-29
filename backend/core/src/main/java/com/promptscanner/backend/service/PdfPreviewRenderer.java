@@ -75,9 +75,11 @@ public class PdfPreviewRenderer {
 
     /**
      * Rendered previews plus the 1-based source page numbers they correspond to,
-     * and the numbers of pages that were to be shown but could not be drawn.
+     * the numbers of pages that were to be shown but could not be drawn, and those
+     * of flagged pages past {@link #MAX_RENDERED_PAGES}.
      */
-    public record Previews(List<String> imagesBase64, List<Integer> pageNumbers, List<Integer> skippedPages) {}
+    public record Previews(List<String> imagesBase64, List<Integer> pageNumbers, List<Integer> skippedPages,
+                           List<Integer> pagesPastLimit) {}
 
     /**
      * Chooses the largest DPI up to {@link #PREVIEW_DPI} that stays within the pixel
@@ -127,13 +129,16 @@ public class PdfPreviewRenderer {
                     Map<Integer, List<PageMarks.RevealedGlyph>> revealedPerPage,
                     OperatorBudget budget) throws IOException {
 
-        List<Integer> pagesToRender = new ArrayList<>(highlightsPerPage.keySet());
+        // In page order, which the map does not promise
+        List<Integer> pagesToRender = new ArrayList<>(highlightsPerPage.keySet().stream().sorted().toList());
+        List<Integer> pagesPastLimit = List.of();
         if (pagesToRender.isEmpty() && document.getNumberOfPages() > 0) {
             pagesToRender.add(0);
         }
         if (pagesToRender.size() > MAX_RENDERED_PAGES) {
             log.info("Limiting preview rendering to {} of {} flagged pages.",
                     MAX_RENDERED_PAGES, pagesToRender.size());
+            pagesPastLimit = pagesToRender.stream().skip(MAX_RENDERED_PAGES).map(index -> index + 1).toList();
             pagesToRender = pagesToRender.subList(0, MAX_RENDERED_PAGES);
         }
 
@@ -182,7 +187,7 @@ public class PdfPreviewRenderer {
             pageNumbers.add(pageIndex + 1);
         }
 
-        return new Previews(images, pageNumbers, skippedPages);
+        return new Previews(images, pageNumbers, skippedPages, pagesPastLimit);
     }
 
     /** A page drawn to read its text back, and the resolution it was drawn at. */

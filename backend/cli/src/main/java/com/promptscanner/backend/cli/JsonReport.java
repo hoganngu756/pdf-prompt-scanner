@@ -46,6 +46,7 @@ final class JsonReport implements Report {
         body.remove("previewImagesBase64");
         body.remove("previewPageNumbers");
         body.remove("previewsSkipped");
+        body.remove("previewsPastLimit");
         entry.setAll(body);
         results.add(entry);
     }

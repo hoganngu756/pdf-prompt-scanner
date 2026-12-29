@@ -672,7 +672,7 @@ header h1.main-logo {
   color: var(--ink-muted);
 }
 
-.preview-skipped {
+.preview-note {
   font-size: var(--t-small);
   color: var(--ink-secondary);
 }

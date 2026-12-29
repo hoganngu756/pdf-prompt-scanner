@@ -71,7 +71,7 @@ describe('saved reports', () => {
 
   it('keeps the full report, without the page previews', () => {
     const [entry] = recordScan('doc.pdf', { ...flagged, previewImagesBase64: ['aGVsbG8='], previewPageNumbers: [1],
-      previewsSkipped: [2] });
+      previewsSkipped: [2], previewsPastLimit: [3] });
 
     const report = loadReport(entry.id)!;
     expect(report.visualObfuscationResult).toEqual(flagged.visualObfuscationResult);
@@ -79,6 +79,7 @@ describe('saved reports', () => {
     expect(report.previewImagesBase64).toBeUndefined();
     expect(report.previewPageNumbers).toBeUndefined();
     expect(report.previewsSkipped).toBeUndefined();
+    expect(report.previewsPastLimit).toBeUndefined();
   });
 
   it('keeps reports for the 10 newest scans only', () => {

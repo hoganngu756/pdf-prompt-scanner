@@ -10,6 +10,7 @@ public class ScanResponse {
     private List<String> previewImagesBase64;
     private List<Integer> previewPageNumbers;
     private List<Integer> previewsSkipped = List.of();
+    private List<Integer> previewsPastLimit = List.of();
     private List<String> limitations = List.of();
     private Verdict verdict;
     private boolean limitsReached;
@@ -47,6 +48,10 @@ public class ScanResponse {
      */
     public List<Integer> getPreviewsSkipped() { return previewsSkipped; }
     public void setPreviewsSkipped(List<Integer> previewsSkipped) { this.previewsSkipped = previewsSkipped; }
+
+    /** 1-based numbers of flagged pages that have no preview because only the first few get one. */
+    public List<Integer> getPreviewsPastLimit() { return previewsPastLimit; }
+    public void setPreviewsPastLimit(List<Integer> previewsPastLimit) { this.previewsPastLimit = previewsPastLimit; }
 
     public HeuristicResult getHeuristicResult() { return heuristicResult; }
     public void setHeuristicResult(HeuristicResult heuristicResult) { this.heuristicResult = heuristicResult; }

@@ -70,7 +70,7 @@ export function recordScan(fileName: string, results: ScanResponse): HistoryEntr
   // Page previews are most of a response's size, and would fill the browser's
   // allowance after a handful of scans
   const { previewImagesBase64: _images, previewPageNumbers: _pages,
-    previewsSkipped: _skipped, ...report } = results;
+    previewsSkipped: _skipped, previewsPastLimit: _pastLimit, ...report } = results;
   const reports = { ...loadReports(), [entry.id]: report };
   saveReports(reports, next.slice(0, MAX_REPORTS).map((e) => e.id));
   return next;

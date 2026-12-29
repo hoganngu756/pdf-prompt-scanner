@@ -105,6 +105,32 @@ describe('ResultsDashboard', () => {
     });
   });
 
+  describe('flagged pages past the first five', () => {
+    const report = (previewsPastLimit: number[]): ScanResponse => ({
+      ...withFindings(1),
+      previewImagesBase64: [1, 2, 3, 4, 5].map((n) => `data:image/png;base64,page${n}`),
+      previewPageNumbers: [1, 2, 3, 4, 5],
+      previewsPastLimit,
+    });
+
+    it.each([
+      [[8], 'Page 8 was flagged too.'],
+      [[6, 7], 'Pages 6 and 7 were flagged too.'],
+      [[6, 7, 8, 9, 12, 14], 'Pages 6–9, 12 and 14 were flagged too.'],
+      [[6, 7, 8], 'Pages 6–8 were flagged too.'],
+    ])('names %j', (pages, sentence) => {
+      render(<ResultsDashboard results={report(pages)} loading={false} />);
+
+      expect(screen.getByText(`Only the first five flagged pages get a preview. ${sentence}`)).toBeDefined();
+    });
+
+    it('says nothing when all of them are shown', () => {
+      render(<ResultsDashboard results={report([])} loading={false} />);
+
+      expect(screen.queryByText(/first five/)).toBeNull();
+    });
+  });
+
   describe('quoted evidence', () => {
     it('keeps recovered text in its own element, apart from our prose', () => {
       // Rule 3 of the design system, and the reason the Finding DTO is split:

@@ -61,6 +61,8 @@ export interface ScanResponse {
   previewPageNumbers?: number[];
   /** Pages with no preview because they take too long or too much memory to draw. */
   previewsSkipped?: number[];
+  /** Flagged pages with no preview because only the first few get one. */
+  previewsPastLimit?: number[];
   /** Parts of the document that were not examined in full. Non-empty means the
    *  scan cannot vouch for the whole file. */
   limitations?: string[];

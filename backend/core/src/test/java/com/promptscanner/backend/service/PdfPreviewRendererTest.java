@@ -72,6 +72,22 @@ class PdfPreviewRendererTest {
 
             assertEquals(MAX_RENDERED_PAGES, previews.imagesBase64().size());
             assertEquals(MAX_RENDERED_PAGES, previews.pageNumbers().size());
+            assertEquals(List.of(6, 7, 8, 9, 10, 11, 12), previews.pagesPastLimit());
+        }
+    }
+
+    @Test
+    void showsTheEarliestFlaggedPagesWhateverOrderTheyComeIn() throws IOException {
+        Map<Integer, List<PageMarks.Highlight>> highlights = new LinkedHashMap<>();
+        for (int page : new int[] {17, 3, 1, 19, 8, 12}) {
+            highlights.put(page - 1, List.of(PageMarks.Highlight.of(new PDRectangle(10, 10, 50, 12))));
+        }
+
+        try (PDDocument doc = documentOf(20, PDRectangle.LETTER)) {
+            PdfPreviewRenderer.Previews previews = renderer.render(doc, highlights, Map.of(), TIME);
+
+            assertEquals(List.of(1, 3, 8, 12, 17), previews.pageNumbers());
+            assertEquals(List.of(19), previews.pagesPastLimit());
         }
     }
 

@@ -43,14 +43,34 @@ function CliSuggestion({ refused }: { refused: boolean }) {
   );
 }
 
+/** "Page 3", "Pages 4 and 6", "Pages 6–9, 12 and 14". Expects them in order. */
+function namePages(pages: number[]): string {
+  const runs: number[][] = [];
+  for (const page of pages) {
+    const run = runs[runs.length - 1];
+    if (run && page === run[run.length - 1] + 1) run.push(page);
+    else runs.push([page]);
+  }
+  // Two in a row read better apart: "4 and 5", not "4–5"
+  const names = runs.flatMap((run) => (run.length > 2 ? [`${run[0]}–${run[run.length - 1]}`] : run.map(String)));
+  const last = names.pop();
+  return `${pages.length > 1 ? 'Pages' : 'Page'} ${names.length > 0 ? `${names.join(', ')} and ` : ''}${last}`;
+}
+
+/** Says which flagged pages are not among the previews, so they aren't taken for all there are. */
+function PreviewsPastLimit({ pages }: { pages: number[] }) {
+  return (
+    <p className="preview-note">
+      Only the first five flagged pages get a preview. {namePages(pages)} {pages.length > 1 ? 'were' : 'was'} flagged too.
+    </p>
+  );
+}
+
 /** Says why a page has no picture, and that the result does not depend on it. */
 function SkippedPreviews({ pages }: { pages: number[] }) {
-  const which = pages.length > 1
-    ? `Pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]}`
-    : `Page ${pages[0]}`;
   return (
-    <p className="preview-skipped">
-      {which} couldn&apos;t be drawn in the time and memory available. This doesn&apos;t change the result above.
+    <p className="preview-note">
+      {namePages(pages)} couldn&apos;t be drawn in the time and memory available. This doesn&apos;t change the result above.
     </p>
   );
 }
@@ -173,6 +193,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
   const previews = results.previewImagesBase64 ?? [];
   const pageNumbers = results.previewPageNumbers;
   const skippedPages = results.previewsSkipped ?? [];
+  const pagesPastLimit = results.previewsPastLimit ?? [];
   const sourcePage = pageNumbers?.[currentIndex];
 
   return (
@@ -296,6 +317,7 @@ export default function ResultsDashboard({ results, loading, fileName, onRetry, 
             </div>
           )}
           {skippedPages.length > 0 && <SkippedPreviews pages={skippedPages} />}
+          {pagesPastLimit.length > 0 && <PreviewsPastLimit pages={pagesPastLimit} />}
         </section>
       )}
     </>
